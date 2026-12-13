@@ -113,6 +113,7 @@ export interface BeaconRecordItem {
   exportedAt: number | null;
   exportedPath: string | null;
   trashedAt: number | null;
+  starredAt: number | null;
   restoredQuestion: string | null;
   hookSentence: string | null;
   coreInsights: string[];

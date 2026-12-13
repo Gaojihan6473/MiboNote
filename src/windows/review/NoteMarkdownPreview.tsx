@@ -8,7 +8,8 @@ export interface NoteLine {
 }
 
 const fencePattern = /^ {0,3}(`{3,}|~{3,})[ \t]*(.*)$/;
-const inlinePattern = /\\[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]|(`+)(.+?)\1|!?\[([^\]\n]+)\]\(([^\s()]+)\)|(\*\*\*|___|\*\*|__|~~|\*|_)(?=\S)(.*?\S)\5/gu;
+const inlinePattern =
+  /\\[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]|(`+)(.+?)\1|!?\[([^\]\n]+)\]\(([^\s()]+)\)|(\*\*\*|___|\*\*|__|~~|\*|_)(?=\S)(.*?\S)\5/gu;
 
 export function getNoteLines(value: string): NoteLine[] {
   let start = 0;
@@ -75,12 +76,11 @@ function renderInline(text: string, onOpenLink: (url: string) => void): ReactNod
   return result;
 }
 
-export function NoteMarkdownPreview({
-  line, keepEditorFocus, onEdit, onOpenLink,
+function NotePreviewLine({
+  line,
+  onOpenLink,
 }: {
   line: NoteLine;
-  keepEditorFocus: boolean;
-  onEdit: () => void;
   onOpenLink: (url: string) => void;
 }) {
   const { text, fence, code } = line;
@@ -111,31 +111,47 @@ export function NoteMarkdownPreview({
     content = (
       <div className="qb-note-list-item" style={{ paddingInlineStart: `${indent}em` }}>
         {task ? (
-          <span className="qb-note-task" role="checkbox" aria-checked={task[1] !== " "} aria-label="任务">
+          <span
+            className="qb-note-task"
+            role="checkbox"
+            aria-checked={task[1] !== " "}
+            aria-label="任务"
+          >
             {task[1] === " " ? "□" : "☑"}
           </span>
         ) : (
-          <span aria-hidden="true">{marker.length === 1 ? "•" : marker}</span>
+          <span aria-hidden="true" className="qb-note-list-bullet">
+            {marker.length === 1 ? "•" : marker}
+          </span>
         )}
-        <span>{inline(task ? task[2] : item)}</span>
+        <span className={task && task[1] !== " " ? "qb-note-task-done" : undefined}>
+          {inline(task ? task[2] : item)}
+        </span>
       </div>
     );
   } else {
     content = inline(text);
   }
 
+  return <div className={`qb-note-preview-line${style}`}>{content}</div>;
+}
+
+export function NoteMarkdownReader({
+  value,
+  onOpenLink,
+}: {
+  value: string;
+  onOpenLink: (url: string) => void;
+}) {
+  if (!value) {
+    return <div className="qb-note-empty-reading">暂无批注</div>;
+  }
+  const lines = getNoteLines(value);
   return (
-    <div
-      className={`qb-note-preview-line${style}`}
-      onMouseDown={(event) => {
-        // Avoid a blur relayout between pressing and clicking another line.
-        if (keepEditorFocus && event.button === 0) event.preventDefault();
-      }}
-      onClick={() => {
-        if (window.getSelection()?.isCollapsed !== false) onEdit();
-      }}
-    >
-      {content}
+    <div className="qb-note-reading" aria-label="Markdown 批注（只读）">
+      {lines.map((line) => (
+        <NotePreviewLine key={line.start} line={line} onOpenLink={onOpenLink} />
+      ))}
     </div>
   );
 }

@@ -313,6 +313,35 @@ async function run() {
 
     const edge = await attach(edgeTarget, "edge");
     const capture = await attach(captureTarget, "capture");
+    if (process.argv.includes("--capture-during-launch")) {
+      await withNativeCaptureFixture({ name: "startup" }, async () => {
+        const splash = await attach(findWindowTarget(await listTargets(), "splash"), "splash");
+        await waitFor(() => splash.evalJson(`Number(document.querySelector('.qb-splash')?.dataset.elapsed) > 0`),
+          { intervalMs: 15, timeoutMs: 2000, label: "intro in progress" });
+        const started = Date.now();
+        const elapsed = await splash.evalJson(`Number(document.querySelector('.qb-splash').dataset.elapsed)`);
+        await edge.evalJson(`window.__TAURI_INTERNALS__.invoke("open_capture_from_edge")`);
+        await waitFor(() => capture.evalJson(`Boolean(document.querySelector('.qb-bubble-open')) &&
+          document.getElementById('capture-selection-preview')?.textContent.includes('QueryBeacon native selection 49037')`),
+          { intervalMs: 20, timeoutMs: 2000, label: "capture during launch" });
+        if (Date.now() - started >= 2300 - elapsed) throw new Error("Capture waited for intro");
+        await waitFor(() => edge.evalJson(`Boolean(document.querySelector('[data-docked="true"]'))`),
+          { timeoutMs: 4000, label: "handoff with capture open" });
+        await sleep(2500);
+        if (!await capture.evalJson(`document.hasFocus() && !!document.querySelector('.qb-bubble-open textarea')`)) {
+          throw new Error("Capture lost focus across intro handoff");
+        }
+        await capture.evalJson(`document.querySelector(".qb-bubble-open textarea").dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Enter', code: 'Enter', bubbles: true, cancelable: true,
+        }))`);
+        await waitFor(() => edge.evalJson(`Boolean(document.querySelector('.qb-dock-pulse .mibo-ribbon'))`),
+          { intervalMs: 20, timeoutMs: 2000, label: "successful save lights the bookmark" });
+      });
+      const errors = sessions.flatMap(session => session.errors);
+      if (errors.length) throw new Error(errors.join("\n"));
+      console.log("[smoke] PASS — capture during launch and saved bookmark pulse.");
+      return;
+    }
     const emitEdge = (event, payload) => edge.evalJson(`window.__TAURI_INTERNALS__.invoke('plugin:event|emit_to', ${JSON.stringify({
       target: { kind: "AnyLabel", label: "beacon-edge" }, event, payload,
     })})`);
@@ -337,44 +366,46 @@ async function run() {
       );
       const splash = await attach(splashTarget, "splash");
       await waitFor(
-        () => splash.evalJson(`Boolean(document.querySelector('.qb-splash-carrier'))`),
+        () => splash.evalJson(`Boolean(document.querySelector('.qb-splash-card'))`),
         { timeoutMs: 3_000, intervalMs: 25, label: "splash document is ready for animation sampling" },
       );
       const landing = await splash.evalJson(`(async () => {
         const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
-        let flight;
-        while (!flight) {
-          await frame();
-          flight = document.querySelector('.qb-splash-carrier')?.getAnimations()
-            .find((animation) => animation.animationName === 'qbSplashFly');
-        }
-        const card = document.querySelector('.qb-splash-card');
+        const root = document.querySelector('.qb-splash');
+        const card = root.querySelector('.qb-splash-card');
         const mark = card.querySelector('svg');
-        const morph = card.getAnimations().find((animation) => animation.animationName === 'qbSplashCardMorph');
-        const markMorph = mark.getAnimations().find((animation) => animation.animationName === 'qbSplashMarkMorph');
-        const synchronized = [morph, markMorph].every((animation) => {
-          const timing = animation?.effect.getTiming();
-          const flightTiming = flight.effect.getTiming();
-          return timing?.delay === flightTiming.delay && timing.duration === flightTiming.duration;
-        });
+        let synchronized = true;
         let clippedBeforeArrival = false;
         let arrivedWithFullMark = false;
-        const sample = () => {
+        while (true) {
+          await frame();
+          const elapsed = Number(root.dataset.elapsed);
+          if (!Number.isFinite(elapsed) || elapsed < 1450) continue;
           const cardBox = card.getBoundingClientRect();
           const markBox = mark.getBoundingClientRect();
           const gap = innerWidth - cardBox.right;
           const fullMark = markBox.right <= cardBox.right + 0.5;
           clippedBeforeArrival ||= gap > 1 && !fullMark;
           arrivedWithFullMark ||= Math.abs(gap) <= 1 && fullMark;
-          if (flight.playState !== 'finished') requestAnimationFrame(sample);
-        };
-        requestAnimationFrame(sample);
-        await flight.finished;
+          const t = Math.min(1, (elapsed - 1446) / 618);
+          const shrink = t*t*(3-2*t);
+          synchronized &&= Math.abs(cardBox.height - (128 - 84*shrink)) < 1 &&
+            Math.abs(markBox.width - (128*.787*(1-shrink) + 30*shrink)) < 1;
+          if (elapsed >= 2116) {
+            synchronized &&= Math.abs(markBox.left - cardBox.left -
+              parseFloat(getComputedStyle(card).borderLeftWidth) - 6) < 0.1;
+          }
+          if (elapsed === 2300) break;
+        }
+        synchronized &&= mark.querySelectorAll(':scope > path').length === 2 &&
+          !!mark.querySelector('.mibo-ribbon path') && getComputedStyle(mark).opacity === '0.72' &&
+          Math.abs(card.getBoundingClientRect().top + 22 -
+            innerHeight * Number(new URLSearchParams(location.search).get('anchorY'))) < 1;
         const rect = card.getBoundingClientRect();
         return { width: rect.width, height: rect.height, rightGap: innerWidth - rect.right,
           markCount: card.querySelectorAll('svg').length, synchronized, clippedBeforeArrival, arrivedWithFullMark };
       })()`);
-      if (Math.abs(landing.width - 26) > 1 || Math.abs(landing.height - 48) > 1 ||
+      if (Math.abs(landing.width - 26) > 1 || Math.abs(landing.height - 44) > 1 ||
           Math.abs(landing.rightGap) > 1 || landing.markCount !== 1 || !landing.synchronized ||
           landing.clippedBeforeArrival || !landing.arrivedWithFullMark) {
         throw new Error(`Splash did not land flush at the dock geometry: ${JSON.stringify(landing)}`);
@@ -395,12 +426,48 @@ async function run() {
     );
     console.log("[smoke] Splash handoff completed cleanly.");
 
+    async function checkFirstHint() {
+      await waitFor(() => edge.evalJson(`(() => {
+        const hint = document.querySelector('[data-hint="capture"]');
+        const dock = document.querySelector('.qb-dock-tab');
+        if (!hint || !dock || document.querySelector('[data-edge-panel-btn]')) return false;
+        const rect = hint.getBoundingClientRect();
+        return rect.left >= 0 && hint.scrollWidth <= hint.clientWidth + 1 &&
+          Math.abs(dock.getBoundingClientRect().left - rect.right - 10) < 1;
+      })()`), { timeoutMs: 3000, label: "Alt hint alone sits 10px from dock" });
+      const transition = await edge.evalJson(`(async () => {
+        const hint = document.querySelector('[data-hint="capture"]');
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        hint.click();
+        let intermediate = false;
+        const start = performance.now();
+        while (hint.isConnected && performance.now() - start < 1200) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          const width = hint.getBoundingClientRect().width;
+          if (width > 26 && width < 190) intermediate = true;
+          if (hint.isConnected && document.querySelector('[data-edge-panel-btn]')) return false;
+        }
+        return !hint.isConnected && (reduced || intermediate) &&
+          Boolean(document.querySelector('[data-edge-panel-btn]'));
+      })()`);
+      if (!transition) throw new Error("Alt hint did not transition exclusively to the panel button");
+      await waitFor(() => edge.evalJson(`!document.querySelector('[data-hint="capture"]') &&
+        localStorage.getItem('querybeacon.hint.capture') === '1'`),
+        { timeoutMs: 2000, label: "click dismisses Alt hint" });
+    }
+
     if (DOCK_COMPOSITOR_STATE) {
       const expectedWidth = { idle: 26, lit: 34, hovered: 49 }[DOCK_COMPOSITOR_STATE];
       await waitFor(() => edge.evalJson(`(() => {
         const dock = document.querySelector('.qb-dock-tab[data-docked="true"]');
         return dock && Math.abs(dock.getBoundingClientRect().width - ${expectedWidth}) < 1;
       })()`), { timeoutMs: 3_000, label: `edge restores ${DOCK_COMPOSITOR_STATE} state after handoff` });
+      // Exercise the single-use hint during the first physical hover, before exiting.
+      await waitFor(() => fs.existsSync(compositorResult + ".hint") || fs.existsSync(compositorResult),
+        { timeoutMs: 6000, intervalMs: 25, label: "pointer crosses first hint" });
+      if (fs.existsSync(compositorResult)) verifyDesktopDock(JSON.parse(fs.readFileSync(compositorResult, "utf8")));
+      await checkFirstHint();
+      fs.writeFileSync(compositorResult + ".clicked", "done");
       await waitFor(() => fs.existsSync(compositorResult), {
         timeoutMs: 10_000, label: "composited desktop frames and physical pointer input after the dock handoff",
       }).catch((error) => { throw new Error(`${error.message}\n${compositorError}`, { cause: error }); });
@@ -432,6 +499,7 @@ async function run() {
       capturePaused: false,
     });
     await emitEdge("beacon:edge-hover", true);
+    if (!DOCK_COMPOSITOR_STATE) await checkFirstHint();
     await waitFor(
       () => edge.evalJson(`(() => {
         const btn = document.querySelector('button[data-edge-panel-btn="true"]');
@@ -475,6 +543,55 @@ async function run() {
     );
     console.log("[smoke] Edge D1 panel micro-button verified (24px, tooltip-free, lit dot, hover hide).");
 
+    // The left edge carries the mark. Only the trailing clip changes on hover.
+    for (const lit of [false, true]) {
+      await emitEdge("beacon:edge-state", {
+        visualState: lit ? "revealed" : "idle", readyCount: lit ? 2 : 0,
+        estimatedMinutes: 1, capturePaused: false,
+      });
+      await sleep(350);
+      for (const expanded of [true, false]) {
+        await emitEdge("beacon:edge-hover", expanded);
+        const geometry = await edge.evalJson(`(async () => {
+          const tab = document.querySelector('.qb-dock-tab');
+          const mark = tab.querySelector('.qb-dock-mark');
+          const start = performance.now();
+          let error = 0;
+          let width;
+          do {
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            const outer = tab.getBoundingClientRect();
+            const inner = mark.getBoundingClientRect();
+            width = outer.width;
+            error = Math.max(error, Math.abs(inner.width - 30), Math.abs(inner.height - 30),
+              Math.abs(inner.left - outer.left - parseFloat(getComputedStyle(tab).borderLeftWidth) - ${lit ? 12 : 6}),
+              Math.abs(inner.top - outer.top - 7));
+          } while (performance.now() - start < 350);
+          return { width, error };
+        })()`);
+        const expected = lit ? (expanded ? 49 : 34) : (expanded ? 44 : 26);
+        if (geometry.error > 0.1 || Math.abs(geometry.width - expected) > 0.1) {
+          throw new Error("Dock mark shifted " + JSON.stringify({ lit, expanded, geometry }));
+        }
+        await edge.screenshot(`dock-${lit ? "lit" : "idle"}-${expanded ? "open" : "closed"}.png`);
+      }
+    }
+    await emitEdge("beacon:edge-state", originalEdgeState);
+    console.log("[smoke] Mark inset remained fixed through both hover transitions.");
+    if (!startupMotion.reduced) {
+      for (let i = 0; i < 2; i++) {
+        await emitEdge("beacon:capture-flash", null);
+        await waitFor(() => edge.evalJson(`(() => {
+          const animations = document.querySelector('.qb-dock-tab').getAnimations({ subtree: true });
+          return ['miboDrop', 'qbDockAbsorb'].every(name => animations.filter(a =>
+            a.animationName === name && a.currentTime < 150).length === 1);
+        })()`), { intervalMs: 15, timeoutMs: 1000, label: "single restarted save animation pair" });
+        await sleep(180);
+      }
+      await waitFor(() => edge.evalJson(`!document.querySelector('.qb-dock-pulse')`),
+        { timeoutMs: 1000, label: "save feedback returns to rest" });
+    }
+
     if (process.argv.includes("--dock-only")) {
       const errors = sessions.flatMap((session) => session.errors);
       if (errors.length) throw new Error(errors.join("\n"));
@@ -497,7 +614,7 @@ async function run() {
       const initialText = await waitFor(
         async () => {
           const text = await initialReview.evalJson(`document.body.innerText.trim()`);
-          return text.includes("QueryBeacon") ? text : null;
+          return text.includes("Mibo Note") ? text : null;
         },
         { timeoutMs: 8_000, label: "initial guided review window render" },
       );
@@ -616,6 +733,8 @@ async function run() {
     };
     await withNativeCaptureFixture({ name: "alt", doubleAlt: true }, async () => {
       await verifyNativeSelection("native selection via the right Alt hook");
+      await waitFor(() => capture.evalJson(`Boolean(document.querySelector('[data-hint="screenshot"]'))`),
+        { timeoutMs: 2000, label: "first staged window teaches Alt+S" });
       await capture.evalJson(`window.dispatchEvent(new KeyboardEvent('keydown', {
         key: 'Escape', bubbles: true, cancelable: true,
       }))`);
@@ -627,6 +746,9 @@ async function run() {
     await withNativeCaptureFixture({ name: "edge" }, async () => {
       await edge.evalJson(`window.__TAURI_INTERNALS__.invoke("open_capture_from_edge")`);
       await verifyNativeSelection("native selection via the edge command");
+      if (await capture.evalJson(`Boolean(document.querySelector('[data-hint="screenshot"]'))`)) {
+        throw new Error("Screenshot hint repeated on second capture");
+      }
     });
     console.log("[smoke] Native text selection passed through both capture entry points.");
 
@@ -703,6 +825,9 @@ async function run() {
     ), {
       timeoutMs: 3_000, label: "capture closes before opening the screenshot fixture",
     });
+    if (await edge.evalJson(`Boolean(document.querySelector('.qb-dock-pulse'))`)) {
+      throw new Error("Cancelled capture triggered save feedback");
+    }
     await withNativeCaptureFixture({ name: "screenshot", noSelection: true }, async () => {
       await edge.evalJson(`window.__TAURI_INTERNALS__.invoke("open_capture_from_edge")`);
       let sourceState;
@@ -888,7 +1013,7 @@ async function run() {
       async () => {
         const ready = await review.evalJson(`(() => {
           const text = document.body.innerText.trim();
-          const hasUnifiedHeader = text.includes("QueryBeacon") &&
+          const hasUnifiedHeader = text.includes("Mibo Note") &&
             !document.querySelector('[aria-label="主视图切换"]') &&
             Boolean(document.querySelector('[data-drawer-workbench="true"]')) &&
             Boolean(document.querySelector('[data-drawer-draft="true"][data-selected="true"]')) &&
@@ -965,6 +1090,8 @@ async function run() {
           document.querySelectorAll('[data-drawer-card-id][data-unread="true"]').length >= 3`),
       { timeoutMs: 3_000, label: "Unified workbench renders draft cards with unread highlight and compose button" },
     );
+    await waitFor(() => review.evalJson(`Boolean(document.querySelector('[data-hint="group"]'))`),
+      { timeoutMs: 2000, label: "first eligible draft view teaches stacking" });
     const sidebarSearch = `document.querySelector('.qb-search-box input')`;
     const setSidebarSearch = async (text) => {
       await review.evalJson(`(() => { const input = ${sidebarSearch}; input.focus(); input.select(); })()`);
@@ -1028,9 +1155,10 @@ async function run() {
           const modal = document.querySelector('[data-drawer-detail-modal="true"]');
           if (!modal) return false;
           const bodies = modal.querySelectorAll('textarea[aria-label="记录正文"]');
-          const notes = modal.querySelectorAll('textarea[aria-label="Markdown 批注"]');
+          const noteRoot = modal.querySelector('.qb-note');
+          const notes = modal.querySelectorAll('.qb-note [aria-label="Markdown 批注"]');
           return bodies.length === 1 && bodies[0].value === ${JSON.stringify(text)} &&
-            notes.length === 1 && notes[0].value === ${JSON.stringify(note ?? "")};
+            notes.length === 1 && noteRoot?.getAttribute('data-note-value') === ${JSON.stringify(note ?? "")};
         })()`),
         { timeoutMs: 3_000, label: `drawer modal shows exact body and note for "${text}"` },
       );
@@ -1150,6 +1278,13 @@ async function run() {
     const initialUnreadCount = await review.evalJson(`document.querySelectorAll('[data-drawer-card-id][data-unread="true"]').length`);
     await openDrawerCard(readyRecords[0].text);
     await verifyDrawerDetailContent(readyRecords[0]);
+    await waitFor(() => review.evalJson(`Boolean(document.querySelector('[data-hint="star"]') &&
+      document.querySelector('[data-hint="page"]') && !document.querySelector('[data-hint="group"]'))`),
+      { timeoutMs: 2000, label: "detail hints appear together, group hint stays retired" });
+    await review.evalJson(`document.querySelector('[data-hint="page"]').click()`);
+    await waitFor(() => review.evalJson(`!document.querySelector('[data-hint="page"]') &&
+      Boolean(document.querySelector('[data-hint="star"]'))`),
+      { timeoutMs: 2000, label: "dismiss page hint independently" });
     await waitFor(
       () => review.evalJson(`!document.querySelector('[data-drawer-detail-group-picker="true"]') &&
         !Array.from(document.querySelectorAll('[data-drawer-detail-modal="true"] button')).some((b) => b.innerText.trim() === '移回草稿') &&
@@ -1165,6 +1300,9 @@ async function run() {
 
     // 验证整理失败记录落在草稿组且详情浮笺底部原地展示无框「重新整理」
     await openDrawerCard(failedRecordText);
+    if (await review.evalJson(`Boolean(document.querySelector('[data-hint]'))`)) {
+      throw new Error("First-use hints repeated on second detail");
+    }
     await waitFor(
       () => review.evalJson(`(() => {
         const footer = document.querySelector('footer.qb-detail-footer');
@@ -1392,15 +1530,23 @@ async function run() {
     await closeDrawerModal();
     await clearDrawerSearch();
 
-    // 连续切换与编辑后立即切走回归（浮笺内编辑批注后立即点下一条再切回，确认写回原记录）
+    // 连续切换与编辑后立即切走回归（浮笺内编辑 Markdown 批注后立即点下一条再切回，确认写回原记录；同时验证 Obsidian 式跨标题框选、灰显语法符与只读阅读模式切换）
     await openDrawerCard(drawerSecondRecord.text);
-    const updatedDrawerNote = "抽屉浮笺立即切走保存的批注";
+    const updatedDrawerNote = "# 批注标题\n抽屉浮笺立即切走保存的**重点**批注\n第三行普通文字";
     await review.evalJson(`(() => {
-      const note = document.querySelector('[data-drawer-detail-modal="true"] textarea[aria-label="Markdown 批注"]');
+      const note = document.querySelector('[data-drawer-detail-modal="true"] .qb-note [aria-label="Markdown 批注"]');
       note.focus();
-      note.select();
+      const range = document.createRange();
+      range.selectNodeContents(note);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
     })()`);
     await review.send("Input.insertText", { text: updatedDrawerNote });
+    await waitFor(
+      () => review.evalJson(`document.querySelector('[data-drawer-detail-modal="true"] .qb-note')?.getAttribute('data-note-value') === ${JSON.stringify(updatedDrawerNote)}`),
+      { timeoutMs: 3_000, label: "Markdown note editor accepts multiline markdown text" },
+    );
     await review.evalJson(`document.querySelector('button[aria-label="上一条记录"]')?.click() || document.querySelector('button[aria-label="下一条记录"]')?.click()`);
     await waitFor(
       () => review.evalJson(`document.querySelector('[data-drawer-detail-modal="true"] textarea[aria-label="记录正文"]')?.value !== ${JSON.stringify(drawerSecondRecord.text)}`),
@@ -1409,7 +1555,68 @@ async function run() {
     await closeDrawerModal();
     await openDrawerCard(drawerSecondRecord.text);
     await verifyDrawerDetailContent({ text: drawerSecondRecord.text, note: updatedDrawerNote });
-    console.log("[smoke] Detail modal switch, screenshot cache, AI disclosure and immediate-switch autosave verified.");
+
+    // 验证未聚焦时标题保持排版且隐藏 #，直接从标题拖选到下方正文时选区连贯不断裂、标题保持格式且灰显 #
+    await waitFor(
+      () => review.evalJson(`(() => {
+        const h1 = document.querySelector('[data-drawer-detail-modal="true"] .qb-cm-h1');
+        return Boolean(h1) && !h1.querySelector('.qb-cm-syntax') && h1.textContent.trim() === '批注标题';
+      })()`),
+      { timeoutMs: 3_000, label: "unfocused Live Preview renders heading cleanly without raw hash" },
+    );
+    const dragPoints = await review.evalJson(`(() => {
+      const lines = document.querySelectorAll('[data-drawer-detail-modal="true"] .qb-note-cm .cm-line');
+      if (lines.length < 3) return null;
+      const first = lines[0].getBoundingClientRect();
+      const third = lines[2].getBoundingClientRect();
+      return {
+        start: { x: first.left + 8, y: first.top + first.height / 2 },
+        mid: { x: first.left + 60, y: third.top - 4 },
+        end: { x: third.left + 90, y: third.top + third.height / 2 },
+      };
+    })()`);
+    if (!dragPoints) throw new Error("Expected at least 3 lines in Live Preview note");
+    await review.send("Input.dispatchMouseEvent", { ...dragPoints.start, type: "mousePressed", button: "left", clickCount: 1 });
+    await review.send("Input.dispatchMouseEvent", { ...dragPoints.mid, type: "mouseMoved", buttons: 1 });
+    await review.send("Input.dispatchMouseEvent", { ...dragPoints.end, type: "mouseMoved", buttons: 1 });
+    await review.send("Input.dispatchMouseEvent", { ...dragPoints.end, type: "mouseReleased", button: "left", clickCount: 1 });
+    await waitFor(
+      () => review.evalJson(`(() => {
+        const h1 = document.querySelector('[data-drawer-detail-modal="true"] .qb-cm-h1');
+        const syntax = h1?.querySelector('.qb-cm-syntax');
+        const selected = window.getSelection()?.toString() ?? '';
+        return Boolean(h1) &&
+          Boolean(syntax) &&
+          syntax.textContent.includes('#') &&
+          selected.includes('批注标题') &&
+          selected.includes('第三行');
+      })()`),
+      { timeoutMs: 3_000, label: "dragging across heading and body keeps continuous selection and shows muted hash" },
+    );
+    await review.screenshot("smoke_note_live_selection.png");
+
+    // 验证右上角切换只读阅读模式与切回实时预览编辑模式
+    await review.evalJson(`document.querySelector('[data-drawer-detail-modal="true"] button[aria-label="切换到阅读模式（只读）"]').click()`);
+    await waitFor(
+      () => review.evalJson(`(() => {
+        const note = document.querySelector('[data-drawer-detail-modal="true"] .qb-note');
+        const h1 = note?.querySelector('.qb-note-reading h1');
+        const editable = note?.querySelector('[contenteditable="true"]');
+        return note?.getAttribute('data-note-mode') === 'reading' &&
+          Boolean(h1) && h1.textContent.trim() === '批注标题' && !editable;
+      })()`),
+      { timeoutMs: 3_000, label: "note switches cleanly to read-only Reading View" },
+    );
+    await review.evalJson(`document.querySelector('[data-drawer-detail-modal="true"] button[aria-label="切换到编辑模式（实时预览）"]').click()`);
+    await waitFor(
+      () => review.evalJson(`(() => {
+        const note = document.querySelector('[data-drawer-detail-modal="true"] .qb-note');
+        return note?.getAttribute('data-note-mode') === 'live' &&
+          Boolean(note.querySelector('[contenteditable="true"][aria-label="Markdown 批注"]'));
+      })()`),
+      { timeoutMs: 3_000, label: "note switches back to Live Preview editor" },
+    );
+    console.log("[smoke] Detail modal switch, screenshot cache, AI disclosure, Obsidian live preview selection, reading mode and immediate-switch autosave verified.");
 
     // 标签浮层回归（在抽屉详情浮笺内完成复用、新建、删除 5 秒撤销与点正文关闭）
     const editTagTrigger = `document.querySelector('button[aria-label="编辑标签"]')`;
@@ -1515,6 +1722,90 @@ async function run() {
     );
     await review.screenshot("smoke_drawer_exported_status.png");
     console.log("[smoke] Drawer inline autosave, tag popover, B2-1 card thumb/copy and Markdown export verified.");
+
+    // 星标全链路回归：底脚 [复制] [★] 布局、标星不改排序、右翼无星标、视角行无框微星筛选、详情内 S 快捷键同步与清零自动退出
+    const starOrderBefore = await review.evalJson(`(() => {
+      const cards = Array.from(document.querySelectorAll('[data-drawer-card-id]'));
+      if (cards.length < 2) throw new Error('Expected at least 2 cards before star check');
+      const target = cards[cards.length - 1];
+      const copyBtn = target.querySelector('[data-card-copy-btn]');
+      const starBtn = target.querySelector('[data-card-star-btn]');
+      if (!copyBtn || !starBtn) throw new Error('Expected both copy and star buttons on drawer card');
+      if (copyBtn.getBoundingClientRect().right > starBtn.getBoundingClientRect().left + 1) {
+        throw new Error('Expected copy button to sit to the left of the bottom-right star button');
+      }
+      if (document.querySelector('[data-drawer-star-filter="true"]')) {
+        throw new Error('Star filter button should stay hidden when no card is starred');
+      }
+      const grid = document.querySelector('[data-drawer-card-grid="true"]');
+      return {
+        ids: cards.map((c) => c.getAttribute('data-drawer-card-id')),
+        targetId: target.getAttribute('data-drawer-card-id'),
+        gridTop: grid ? grid.getBoundingClientRect().top : 0,
+      };
+    })()`);
+    await review.evalJson(`document.querySelector('[data-card-star-btn=${JSON.stringify(starOrderBefore.targetId)}]').click()`);
+    await waitFor(
+      () => review.evalJson(`(() => {
+        const starBtn = document.querySelector('[data-card-star-btn=${JSON.stringify(starOrderBefore.targetId)}]');
+        const filterBtn = document.querySelector('[data-drawer-star-filter="true"]');
+        const grid = document.querySelector('[data-drawer-card-grid="true"]');
+        const ids = Array.from(document.querySelectorAll('[data-drawer-card-id]')).map((c) => c.getAttribute('data-drawer-card-id'));
+        const railHasStar = Boolean(document.querySelector('[data-drawer-rail="true"] svg.lucide-star'));
+        const gridTopUnchanged = grid && Math.abs(grid.getBoundingClientRect().top - ${starOrderBefore.gridTop}) < 0.5;
+        return starBtn?.getAttribute('data-starred') === 'true'
+          && !document.querySelector('[data-drawer-detail-modal="true"]')
+          && JSON.stringify(ids) === ${JSON.stringify(JSON.stringify(starOrderBefore.ids))}
+          && gridTopUnchanged
+          && !railHasStar
+          && Boolean(filterBtn)
+          && filterBtn.textContent.includes('星标')
+          && filterBtn.textContent.includes('1');
+      })()`),
+      { timeoutMs: 3_000, label: "starring card keeps order, grid top, shows view-header filter, and keeps rail star-free" },
+    );
+    await review.evalJson(`document.querySelector('[data-drawer-star-filter="true"]').click()`);
+    await waitFor(
+      () => review.evalJson(`(() => {
+        const filterBtn = document.querySelector('[data-drawer-star-filter="true"]');
+        const cards = Array.from(document.querySelectorAll('[data-drawer-card-id]'));
+        return filterBtn?.getAttribute('data-active') === 'true'
+          && cards.length === 1
+          && cards[0].getAttribute('data-drawer-card-id') === ${JSON.stringify(starOrderBefore.targetId)};
+      })()`),
+      { timeoutMs: 3_000, label: "star filter narrows current view to starred cards only" },
+    );
+    await review.evalJson(`document.querySelector('[data-drawer-card-id=${JSON.stringify(starOrderBefore.targetId)}]').click()`);
+    await waitFor(
+      () => review.evalJson(`document.querySelector('[data-drawer-detail-modal="true"] [data-detail-star-btn="true"]')?.getAttribute('data-starred') === 'true'`),
+      { timeoutMs: 3_000, label: "detail modal reflects starred state" },
+    );
+    await review.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "s",
+      code: "KeyS",
+      windowsVirtualKeyCode: 83,
+      nativeVirtualKeyCode: 83,
+    });
+    await review.send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: "s",
+      code: "KeyS",
+      windowsVirtualKeyCode: 83,
+      nativeVirtualKeyCode: 83,
+    });
+    await waitFor(
+      () => review.evalJson(`document.querySelector('[data-drawer-detail-modal="true"] [data-detail-star-btn="true"]')?.getAttribute('data-starred') === null`),
+      { timeoutMs: 3_000, label: "pressing S inside detail modal unstars the record" },
+    );
+    await review.evalJson(`document.querySelector('[data-drawer-detail-modal="true"] button[aria-label="关闭详情"]').click()`);
+    await waitFor(
+      () => review.evalJson(`!document.querySelector('[data-drawer-detail-modal="true"]')
+        && !document.querySelector('[data-drawer-star-filter="true"]')
+        && document.querySelectorAll('[data-drawer-card-id]').length === ${starOrderBefore.ids.length}`),
+      { timeoutMs: 3_000, label: "clearing last star exits star filter and restores full view" },
+    );
+    console.log("[smoke] Star button layout, order preservation, view-header filter, and detail S shortcut verified.");
 
     // 抽屉分组全链路：新建、改名、移入、搜索联动、换序、中央落点取消和删组退回未分组
     const createAndRenameGroup = async (nextName) => {

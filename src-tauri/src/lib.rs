@@ -4,6 +4,7 @@ mod export;
 mod llm;
 mod models;
 mod os;
+mod shell_icon;
 mod storage;
 mod voice;
 
@@ -40,7 +41,7 @@ impl Drop for CaptureRequest {
     }
 }
 
-pub(crate) const EDGE_WIN_LOGICAL_W: f64 = 244.0;
+pub(crate) const EDGE_WIN_LOGICAL_W: f64 = 292.0;
 pub(crate) const EDGE_WIN_LOGICAL_H: f64 = 136.0;
 pub(crate) const CAPTURE_WIN_LOGICAL_W: f64 = 524.0;
 pub(crate) const CAPTURE_PAD_TOP: f64 = 24.0;
@@ -239,6 +240,11 @@ fn show_capture(
     }
 
     CAPTURE_OPEN.store(true, Ordering::Release);
+    // An explicit capture takes priority. Finish native window changes before focusing input.
+    if !SPLASH_HANDOFF_DONE.load(Ordering::Acquire) {
+        SPLASH_HANDOFF_REQUESTED.store(true, Ordering::Release);
+        show_dock_after_splash(app.clone());
+    }
     if let Some(edge_win) = app.get_webview_window("beacon-edge") {
         let _ = edge_win.set_ignore_cursor_events(true);
         let _ = edge_win.emit("beacon:edge-capture-open", true);
@@ -311,7 +317,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     )?;
     let toggle_pause =
         MenuItem::with_id(app, "toggle_pause", "暂停 / 恢复捕获", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "退出 QueryBeacon", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "退出 Mibo Note", true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
@@ -325,13 +331,10 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     )?;
 
     let toggle_edge_item = toggle_edge_hidden.clone();
-    let mut tray_builder = TrayIconBuilder::new();
-    if let Some(icon) = app.default_window_icon() {
-        tray_builder = tray_builder.icon(icon.clone());
-    }
-    let _builder = tray_builder
+    let _builder = TrayIconBuilder::with_id(shell_icon::TRAY_ID)
+        .icon(shell_icon::current())
         .menu(&menu)
-        .tooltip("QueryBeacon 认知信标")
+        .tooltip("Mibo Note 认知信标")
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "open_main" => {
                 commands::open_or_focus_review(app, ReviewTab::Records);
@@ -428,7 +431,7 @@ fn spawn_splash_window(app: &AppHandle) -> bool {
     let url = format!("index.html?window=splash&anchorY={target_y_ratio:.5}");
 
     let Ok(win) = WebviewWindowBuilder::new(app, "beacon-splash", WebviewUrl::App(url.into()))
-        .title("QueryBeacon Intro")
+        .title("Mibo Note Intro")
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -442,6 +445,10 @@ fn spawn_splash_window(app: &AppHandle) -> bool {
         return false;
     };
 
+    if SPLASH_HANDOFF_REQUESTED.load(Ordering::Acquire) {
+        let _ = win.close();
+        return false;
+    }
     window_chrome::strip_transparent_window_frame(&win);
     window_chrome::disable_window_transitions(&win);
     let _ = win.set_ignore_cursor_events(true);
@@ -500,6 +507,10 @@ pub(crate) fn complete_splash_handoff(app: &AppHandle) {
 }
 
 fn show_dock_after_splash(app: AppHandle) {
+    // Main-thread callbacks serialize normal completion, timeout and capture interruption.
+    if SPLASH_HANDOFF_DONE.load(Ordering::Acquire) {
+        return;
+    }
     let splash = app.get_webview_window("beacon-splash");
     let edge = app.get_webview_window("beacon-edge");
     let intro_was_visible = splash
@@ -525,7 +536,7 @@ fn show_dock_after_splash(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(185)).await;
         if let Ok(key_status) = storage::credentials::get_api_key_status() {
-            if !key_status.configured {
+            if !key_status.configured && !CAPTURE_OPEN.load(Ordering::Acquire) {
                 commands::open_or_focus_review(&app, ReviewTab::Settings);
             }
         }
@@ -607,6 +618,12 @@ pub fn run() {
                 window_chrome::disable_window_transitions(&edge_win);
                 let _ = edge_win.set_focusable(false);
                 let _ = edge_win.set_ignore_cursor_events(true);
+                let app = handle.clone();
+                edge_win.on_window_event(move |event| {
+                    if matches!(event, tauri::WindowEvent::ThemeChanged(_)) {
+                        shell_icon::refresh(&app);
+                    }
+                });
             }
             position_edge_window(&handle);
             position_capture_window(&handle, CAPTURE_DEFAULT_CARD_H);
@@ -668,7 +685,7 @@ pub fn run() {
                 })
                 .ok();
 
-            // 启动时先播放 ~2.2s 中央 Logo 开场并自然收束归位至右缘，再无缝交接给真实停靠小块
+            // 启动时先播放 2.3s 中央 Logo 开场并自然收束归位至右缘，再无缝交接给真实停靠小块
             tauri::async_runtime::spawn(async move {
                 let splash_created = spawn_splash_window(&handle);
                 let fallback_ms = if splash_created { 3400 } else { 120 };
@@ -732,6 +749,7 @@ pub fn run() {
             commands::save_user_note,
             commands::save_beacon_text,
             commands::save_beacon_tags,
+            commands::set_beacon_starred,
             commands::reanalyze_beacon_with_hint,
             commands::review_export_beacon,
             commands::review_archive_beacon,
@@ -760,6 +778,7 @@ pub fn run() {
             commands::splash_ready,
             commands::finish_splash,
             commands::edge_dock_prepared,
+            commands::set_edge_hint_visible,
         ])
         .build(tauri::generate_context!());
 

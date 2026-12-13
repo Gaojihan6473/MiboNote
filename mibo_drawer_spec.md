@@ -1,7 +1,7 @@
-# 认知信标（QueryBeacon）抽屉模块重构规格说明（`C1-B` 双翼工作台）
+# 认知信标（Mibo Note）抽屉模块重构规格说明（`C1-B` 双翼工作台）
 
-> **文档用途：** 本文档为 QueryBeacon「抽屉（后场）」模块 P0 阶段重构的唯一实现蓝图，可直接交付开发执行。\
-> **交付版本：** `v0.2.5`（[querybeacon_prd.md](querybeacon_prd.md) / [querybeacon_trd.md](querybeacon_trd.md) / [AGENTS.md](AGENTS.md)）\
+> **文档用途：** 本文档为 Mibo Note（原 QueryBeacon）「抽屉（后场）」模块 P0 阶段重构的唯一实现蓝图，可直接交付开发执行。\
+> **交付版本：** `v0.2.5`（[mibo_prd.md](mibo_prd.md) / [mibo_trd.md](mibo_trd.md) / [AGENTS.md](AGENTS.md)）\
 > **设计定稿：** **2C 双翼工作台 × `C1-B` 错层厚纸叠（清透专属色加亮 + 左卡极淡组色底 + 零嵌套）**
 
 ---
@@ -250,4 +250,4 @@ COMMIT;
      - 覆盖「草稿」与「抽屉」连续点选记录、打开详情浮笺断言恰好有一份正文和一份批注且归属选中记录、编辑正文/批注后立即切换/关闭并切回确认草稿已写回原记录；
      - 覆盖抽屉分组新建、改名、移入单条记录、占位换序及取消复位、删组与搜索联动。逐帧检查动画途中与停稳后松手时相邻纸叠的位移与外观，检查指针移动前后的悬停反馈（零 Console/JS 异常、零白屏）。
 4. **文档双向同步：**
-   - 同步更新 [querybeacon_prd.md](querybeacon_prd.md)（2.4 抽屉空间交互说明）与 [querybeacon_trd.md](querybeacon_trd.md)（2.4 前端契约、3.1 SQLite `v5` Schema）。
+   - 同步更新 [mibo_prd.md](mibo_prd.md)（2.4 抽屉空间交互说明）与 [mibo_trd.md](mibo_trd.md)（2.4 前端契约、3.1 SQLite `v5` Schema）。

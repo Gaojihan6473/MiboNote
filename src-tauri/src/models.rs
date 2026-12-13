@@ -258,6 +258,7 @@ pub struct BeaconRecordItem {
     pub exported_at: Option<i64>,
     pub exported_path: Option<String>,
     pub trashed_at: Option<i64>,
+    pub starred_at: Option<i64>,
     pub restored_question: Option<String>,
     pub hook_sentence: Option<String>,
     pub core_insights: Vec<String>,

@@ -1,3 +1,4 @@
+import { MiboMark } from "./MiboMark";
 import {
   Moon,
   Settings as SettingsIcon,
@@ -54,46 +55,6 @@ function getInitialRouteFromUrl(): {
     return { settingsOpen: true, settingsSection: "stats", expandVoice: false };
   }
   return { settingsOpen: false, settingsSection: "general", expandVoice: false };
-}
-
-function BrandLogo({ size = 22 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="64 64 896 896"
-      shapeRendering="geometricPrecision"
-      className="pointer-events-none shrink-0"
-      aria-hidden="true"
-    >
-      <rect
-        x="80"
-        y="80"
-        width="864"
-        height="864"
-        rx="204"
-        fill="#E8E3D9"
-        stroke="rgba(26, 27, 30, 0.14)"
-        strokeWidth="22"
-      />
-      <g transform="translate(-20, 0)">
-        <path
-          d="M 512 224 L 604 224 A 196 196 0 0 1 800 420 L 800 512 L 688 624 L 656 592 L 656 420 A 52 52 0 0 0 604 368 L 512 368 Z"
-          fill="#1A1B1E"
-        />
-        <path
-          d="M 224 512 L 224 604 A 196 196 0 0 0 420 800 L 512 800 L 624 688 L 592 656 L 420 656 A 52 52 0 0 1 368 604 L 368 512 Z"
-          fill="#1A1B1E"
-        />
-        <path
-          d="M 224 512 L 224 420 A 196 196 0 0 1 420 224 L 512 224 L 512 368 L 420 368 A 52 52 0 0 0 368 420 L 368 512 Z"
-          fill="#FAF8F4"
-        />
-        <polygon points="528,592 656,592 864,800 736,800" fill="#F59E0B" />
-        <polygon points="592,656 656,592 688,624 624,688" fill="#D97706" />
-      </g>
-    </svg>
-  );
 }
 
 export function ReviewWindow() {
@@ -544,10 +505,46 @@ export function ReviewWindow() {
     [queueRecordSave, showToast],
   );
 
+  const handleToggleStarBeacon = useCallback(
+    (beaconId: number, nextStarred: boolean) =>
+      queueRecordSave(beaconId, async () => {
+        const optimisticAt = nextStarred ? Date.now() : null;
+        let previousStarredAt: number | null = null;
+        setRecords((prev) =>
+          prev.map((record) => {
+            if (record.id !== beaconId) return record;
+            previousStarredAt = record.starredAt;
+            return { ...record, starredAt: optimisticAt };
+          }),
+        );
+        try {
+          const persisted = await ipc.setBeaconStarred(beaconId, nextStarred);
+          setRecords((prev) =>
+            prev.map((record) =>
+              record.id === beaconId ? { ...record, starredAt: persisted } : record,
+            ),
+          );
+        } catch (err) {
+          setRecords((prev) =>
+            prev.map((record) =>
+              record.id === beaconId ? { ...record, starredAt: previousStarredAt } : record,
+            ),
+          );
+          showToast(`${nextStarred ? "标星" : "取消星标"}失败：${String(err)}`);
+        }
+      }),
+    [queueRecordSave, showToast],
+  );
+
   const allTagStats = useMemo(() => computeTagStats(records), [records]);
 
   const handleCloseReview = useCallback(async () => {
-    if (document.activeElement instanceof HTMLTextAreaElement) document.activeElement.blur();
+    if (
+      document.activeElement instanceof HTMLTextAreaElement ||
+      (document.activeElement instanceof HTMLElement && document.activeElement.isContentEditable)
+    ) {
+      document.activeElement.blur();
+    }
     const results = await Promise.allSettled(pendingRecordSaves.current.values());
     if (results.some((result) => result.status === "rejected")) return;
     await ipc.closeReviewWindow();
@@ -662,10 +659,16 @@ export function ReviewWindow() {
         }
         return;
       }
-      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select") {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        Boolean(target?.isContentEditable)
+      ) {
         if (e.key === "Escape") {
-          (e.target as HTMLElement).blur();
+          target?.blur();
         }
         return;
       }
@@ -835,13 +838,13 @@ export function ReviewWindow() {
         }}
       >
         <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-2">
-          <BrandLogo size={20} />
+          <MiboMark className="mibo-review pointer-events-none size-5 shrink-0" />
           <span
             data-tauri-drag-region
             className="text-[13px] font-semibold tracking-tight"
             style={{ color: "var(--text-primary)" }}
           >
-            QueryBeacon
+            Mibo Note
           </span>
         </div>
 
@@ -1025,6 +1028,7 @@ export function ReviewWindow() {
           onSaveBeaconText={handleSaveBeaconText}
           onSaveUserNote={handleSaveUserNote}
           onSaveBeaconTags={handleSaveBeaconTags}
+          onToggleStarBeacon={handleToggleStarBeacon}
           onMarkRecordViewed={handleMarkRecordViewed}
           onEscapeRecord={handleEscapeById}
           onCopyMarkdown={handleCopyMarkdown}

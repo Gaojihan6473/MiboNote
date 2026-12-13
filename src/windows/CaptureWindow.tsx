@@ -1,3 +1,4 @@
+import { useFirstHint } from "../shared/useFirstHint";
 import {
   ArrowUp,
   Camera,
@@ -132,6 +133,9 @@ export function CaptureWindow() {
   const selectionText = ctx.source === "L1Selection" ? ctx.contextText?.trim() : undefined;
   const hasImage = Boolean(ctx.hasAttachedImage);
   const hasStagedImage = Boolean(ctx.hasStagedScreenshot);
+  const [showShotHint, dismissShotHint] = useFirstHint(
+    "screenshot", phase === "open" && hasStagedImage && !hasImage && ctx.source !== "PrivacyBlocked",
+  );
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const cropImgRef = useRef<HTMLImageElement | null>(null);
@@ -1743,6 +1747,12 @@ export function CaptureWindow() {
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {renderSelectionOrSourceCapsule()}
               {renderImageCapsule()}
+              {showShotHint && !isVoiceActive && !escapeHint && (
+                <button type="button" data-hint="screenshot" className="qb-hint qb-hint-shot"
+                  onMouseDown={(e) => e.preventDefault()} onClick={dismissShotHint}>
+                  <kbd>Alt</kbd> + <kbd>S</kbd> 附带窗口截图
+                </button>
+              )}
             </div>
 
             {escapeHint ? (

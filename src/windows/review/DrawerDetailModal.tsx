@@ -1,3 +1,4 @@
+import { useFirstHint } from "../../shared/useFirstHint";
 import {
   Check,
   ChevronLeft,
@@ -5,6 +6,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
@@ -43,6 +45,7 @@ interface DrawerDetailModalProps {
   onSaveBeaconText: (id: number, text: string) => Promise<void>;
   onSaveUserNote: (id: number, note: string) => Promise<void>;
   onSaveBeaconTags: (id: number, tags: string[], undoInfo?: TagSaveUndoInfo) => Promise<void>;
+  onToggleStar: (starred: boolean) => Promise<void>;
   onEscapeRecord: (id: number) => Promise<void>;
   onCopyMarkdown: (text: string) => Promise<void>;
   onOpenAnchor: (target: string) => Promise<void>;
@@ -68,6 +71,7 @@ export function DrawerDetailModal({
   onSaveBeaconText,
   onSaveUserNote,
   onSaveBeaconTags,
+  onToggleStar,
   onEscapeRecord,
   onCopyMarkdown,
   onOpenAnchor,
@@ -80,6 +84,17 @@ export function DrawerDetailModal({
   const [busy, setBusy] = useState(false);
   const detailScrollRef = useRef<HTMLDivElement | null>(null);
   const aiPanelId = useId();
+  const [showPageHint, dismissPageHint] = useFirstHint("page", canPrev || canNext);
+  const [showStarHint, dismissStarHint] = useFirstHint("star", true);
+  const previous = useRef({ id: record.id, starredAt: record.starredAt });
+  useLayoutEffect(() => {
+    if (previous.current.id !== record.id) {
+      if (showPageHint) dismissPageHint();
+    } else if (showStarHint && previous.current.starredAt !== record.starredAt) {
+      dismissStarHint();
+    }
+    previous.current = { id: record.id, starredAt: record.starredAt };
+  }, [record.id, record.starredAt, showPageHint, showStarHint, dismissPageHint, dismissStarHint]);
 
   useLayoutEffect(() => {
     setModulesExpanded(false);
@@ -95,7 +110,11 @@ export function DrawerDetailModal({
 
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
-      const inInput = tag === "input" || tag === "textarea" || tag === "select";
+      const inInput =
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        Boolean(target?.isContentEditable);
 
       if (e.key === "Escape") {
         e.preventDefault();
@@ -129,11 +148,19 @@ export function DrawerDetailModal({
           e.preventDefault();
           setModulesExpanded((v) => !v);
         }
+      } else if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (e.key === "s" || e.key === "S")
+      ) {
+        e.preventDefault();
+        void onToggleStar(record.starredAt === null);
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [canNext, canPrev, modulesExpanded, onClose, onNext, onPrev, record.hookSentence]);
+  }, [canNext, canPrev, modulesExpanded, onClose, onNext, onPrev, onToggleStar, record.hookSentence, record.starredAt]);
 
   const runAction = async (fn: () => Promise<void>) => {
     if (busy) return;
@@ -189,7 +216,10 @@ export function DrawerDetailModal({
       aria-label="记录详情"
       data-drawer-detail-modal="true"
       onClick={() => {
-        if (document.activeElement instanceof HTMLTextAreaElement) {
+        if (
+          document.activeElement instanceof HTMLTextAreaElement ||
+          (document.activeElement instanceof HTMLElement && document.activeElement.isContentEditable)
+        ) {
           document.activeElement.blur();
         }
         onClose();
@@ -210,7 +240,45 @@ export function DrawerDetailModal({
             {formatContextTime(record.createdAt)}
           </span>
 
+          {(showStarHint || showPageHint) && (
+            <div className="qb-hint-keys">
+              {showStarHint && (
+                <button type="button" className="qb-hint" data-hint="star" onClick={dismissStarHint}>
+                  <kbd>S</kbd> 标星
+                </button>
+              )}
+              {showPageHint && (
+                <button type="button" className="qb-hint" data-hint="page" onClick={dismissPageHint}>
+                  <kbd>←</kbd><kbd>→</kbd> 翻页
+                </button>
+              )}
+            </div>
+          )}
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-detail-star-btn="true"
+              data-starred={record.starredAt !== null ? "true" : undefined}
+              aria-label={record.starredAt !== null ? "取消星标" : "标星"}
+              aria-pressed={record.starredAt !== null}
+              title={record.starredAt !== null ? "取消星标 (S)" : "标星 (S)"}
+              onClick={() => void onToggleStar(record.starredAt === null)}
+              className="qb-icon-btn h-7 w-7"
+              style={
+                record.starredAt !== null
+                  ? {
+                      backgroundColor: "var(--accent-beacon-bg)",
+                      color: "var(--accent-beacon)",
+                    }
+                  : { color: "var(--text-muted)" }
+              }
+            >
+              <Star
+                size={13.5}
+                fill={record.starredAt !== null ? "currentColor" : "none"}
+              />
+            </button>
+
             {(canPrev || canNext) && (
               <div className="flex items-center gap-0.5">
                 <button
@@ -243,7 +311,10 @@ export function DrawerDetailModal({
               aria-label="关闭详情"
               title="关闭 (Esc)"
               onClick={() => {
-                if (document.activeElement instanceof HTMLTextAreaElement) {
+                if (
+                  document.activeElement instanceof HTMLTextAreaElement ||
+                  (document.activeElement instanceof HTMLElement && document.activeElement.isContentEditable)
+                ) {
                   document.activeElement.blur();
                 }
                 onClose();

@@ -241,6 +241,20 @@ impl Database {
             )?;
         }
 
+        if current_version < 6 {
+            conn.execute_batch(
+                "BEGIN;
+                ALTER TABLE beacons ADD COLUMN starred_at INTEGER;
+                COMMIT;",
+            )?;
+
+            let now = Utc::now().timestamp_millis();
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (6, ?1)",
+                params![now],
+            )?;
+        }
+
         Ok(())
     }
 
@@ -1113,6 +1127,7 @@ impl Database {
                 b.context_source, b.context_text, b.image_path, b.source_app, b.source_title,
                 b.source_anchor, b.created_at, COALESCE(b.touched_at, b.created_at),
                 b.analyzed_at, b.reviewed_at, b.exported_at, b.exported_path, b.trashed_at,
+                b.starred_at,
                 a.restored_question, a.hook_sentence, a.core_insights_json,
                 a.modules_json, COALESCE(b.custom_tags_json, a.topic_tags_json), a.model_used
              FROM beacons b
@@ -1142,6 +1157,7 @@ impl Database {
                 b.context_source, b.context_text, b.image_path, b.source_app, b.source_title,
                 b.source_anchor, b.created_at, COALESCE(b.touched_at, b.created_at),
                 b.analyzed_at, b.reviewed_at, b.exported_at, b.exported_path, b.trashed_at,
+                b.starred_at,
                 a.restored_question, a.hook_sentence, a.core_insights_json,
                 a.modules_json, COALESCE(b.custom_tags_json, a.topic_tags_json), a.model_used
              FROM beacons b
@@ -1315,6 +1331,7 @@ impl Database {
                     b.context_source, b.context_text, b.image_path, b.source_app, b.source_title,
                     b.source_anchor, b.created_at, COALESCE(b.touched_at, b.created_at),
                     b.analyzed_at, b.reviewed_at, b.exported_at, b.exported_path, b.trashed_at,
+                    b.starred_at,
                     a.restored_question, a.hook_sentence, a.core_insights_json,
                     a.modules_json, COALESCE(b.custom_tags_json, a.topic_tags_json), a.model_used
                  FROM beacons b
@@ -1330,6 +1347,40 @@ impl Database {
             )
             .optional()?;
         item.ok_or(StorageError::NotFound)
+    }
+
+    /// 切换记录星标态（非空即已标星，幂等保留首次标星时间戳；不影响 14 天自然沉降与未读态）。
+    pub fn set_beacon_starred(
+        &self,
+        beacon_id: i64,
+        starred: bool,
+    ) -> Result<Option<i64>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        if starred {
+            let now = Utc::now().timestamp_millis();
+            let affected = conn.execute(
+                "UPDATE beacons SET starred_at = COALESCE(starred_at, ?1) WHERE id = ?2",
+                params![now, beacon_id],
+            )?;
+            if affected == 0 {
+                return Err(StorageError::NotFound);
+            }
+            let persisted: Option<i64> = conn.query_row(
+                "SELECT starred_at FROM beacons WHERE id = ?1",
+                params![beacon_id],
+                |row| row.get(0),
+            )?;
+            Ok(persisted)
+        } else {
+            let affected = conn.execute(
+                "UPDATE beacons SET starred_at = NULL WHERE id = ?1",
+                params![beacon_id],
+            )?;
+            if affected == 0 {
+                return Err(StorageError::NotFound);
+            }
+            Ok(None)
+        }
     }
 
     pub fn get_drawer_unfiled_sort_order(&self) -> Result<Option<i64>, StorageError> {
@@ -2006,9 +2057,9 @@ fn map_drawer_group_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DrawerGroup
 }
 
 fn map_record_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BeaconRecordItem> {
-    let core_json: Option<String> = row.get(22)?;
-    let modules_json: Option<String> = row.get(23)?;
-    let tags_json: Option<String> = row.get(24)?;
+    let core_json: Option<String> = row.get(23)?;
+    let modules_json: Option<String> = row.get(24)?;
+    let tags_json: Option<String> = row.get(25)?;
 
     let core_insights = core_json
         .as_deref()
@@ -2044,12 +2095,13 @@ fn map_record_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BeaconRecordItem>
         exported_at: row.get(17)?,
         exported_path: row.get(18)?,
         trashed_at: row.get(19)?,
-        restored_question: row.get(20)?,
-        hook_sentence: row.get(21)?,
+        starred_at: row.get(20)?,
+        restored_question: row.get(21)?,
+        hook_sentence: row.get(22)?,
         core_insights,
         modules,
         topic_tags,
-        model_used: row.get(25)?,
+        model_used: row.get(26)?,
     })
 }
 
@@ -2939,11 +2991,12 @@ mod tests {
         )
         .expect("seed v4 schema");
 
-        let db = Database::init_with_conn(conn, String::new()).expect("migrate v4 -> v5");
+        let db = Database::init_with_conn(conn, String::new()).expect("migrate v4 -> v6");
         let legacy_records = db.list_all_records().expect("list legacy");
         assert_eq!(legacy_records.len(), 1);
         let legacy_id = legacy_records[0].id;
         assert_eq!(legacy_records[0].drawer_group_id, None);
+        assert_eq!(legacy_records[0].starred_at, None);
         {
             let guard = db.conn.lock().expect("lock");
             let version: i64 = guard
@@ -2951,7 +3004,7 @@ mod tests {
                     r.get(0)
                 })
                 .expect("schema version");
-            assert_eq!(version, 5);
+            assert_eq!(version, 6);
             let locked: i64 = guard
                 .query_row(
                     "SELECT group_locked FROM beacons WHERE id = ?1",
@@ -3221,5 +3274,69 @@ mod tests {
             .map(|g| g.id)
             .collect();
         assert_eq!(with_new_ids, vec![g_d.id, g_a.id, g_c.id, g_b.id]);
+    }
+
+    #[test]
+    fn set_beacon_starred_persists_across_settlement_and_trash() {
+        let db = Database::open_in_memory(String::new()).expect("db");
+        let id = db
+            .insert_beacon(
+                "测试星标持久性与 14 天自然沉降",
+                &CaptureSessionContext::default(),
+                "ready",
+            )
+            .expect("insert beacon");
+
+        assert_eq!(db.get_record_by_id(id).expect("initial").starred_at, None);
+
+        // 标星后返回时间戳且不改写未读态
+        let first_star = db.set_beacon_starred(id, true).expect("star");
+        assert!(first_star.is_some());
+        let after_star = db.get_record_by_id(id).expect("after star");
+        assert_eq!(after_star.starred_at, first_star);
+        assert_eq!(after_star.reviewed_at, None);
+
+        // 重复标星保持幂等，保留原时间戳
+        let second_star = db.set_beacon_starred(id, true).expect("star again");
+        assert_eq!(second_star, first_star);
+
+        // 照常 14 天自然沉降进未分组，且星标态完整保留
+        {
+            let conn = db.conn.lock().expect("lock");
+            conn.execute(
+                "UPDATE beacons SET expires_at = 1 WHERE id = ?1",
+                params![id],
+            )
+            .expect("backdate expires_at");
+        }
+        assert_eq!(db.expire_stale_beacons().expect("expire stale"), 1);
+        let settled = db.get_record_by_id(id).expect("settled");
+        assert_eq!(settled.status, "expired");
+        assert_eq!(settled.starred_at, first_star);
+
+        // 扔进废纸篓再捡回草稿，星标仍保留
+        db.trash_beacon(id).expect("trash");
+        assert_eq!(
+            db.list_trashed_records().expect("trashed")[0].starred_at,
+            first_star
+        );
+        db.restore_from_trash(id).expect("restore");
+        assert_eq!(
+            db.get_record_by_id(id).expect("restored").starred_at,
+            first_star
+        );
+
+        // 取消星标
+        assert_eq!(db.set_beacon_starred(id, false).expect("unstar"), None);
+        assert_eq!(
+            db.get_record_by_id(id).expect("after unstar").starred_at,
+            None
+        );
+
+        // 不存在的记录返回 NotFound
+        assert!(matches!(
+            db.set_beacon_starred(999_999, true),
+            Err(StorageError::NotFound)
+        ));
     }
 }

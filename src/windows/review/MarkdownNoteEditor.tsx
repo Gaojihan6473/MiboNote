@@ -1,19 +1,17 @@
-import { Check, Code2, Eye } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { getNoteLines, NoteMarkdownPreview, type NoteLine } from "./NoteMarkdownPreview";
+import { EditorState, Transaction } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { BookOpen, Check, Pencil } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createMarkdownLivePreviewExtensions } from "./markdownLivePreview";
+import { NoteMarkdownReader } from "./NoteMarkdownPreview";
 import { useAutosavedText } from "./useAutosavedText";
 
-const placeholder = "添加批注（支持 Markdown）…";
-
-function lineAt(lines: NoteLine[], offset: number) {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (lines[i].start <= offset) return i;
-  }
-  return -1;
-}
+const PLACEHOLDER = "添加批注（支持 Markdown）…";
 
 export function MarkdownNoteEditor({
-  value, onSave, onOpenLink,
+  value,
+  onSave,
+  onOpenLink,
 }: {
   value: string;
   onSave: (value: string) => Promise<void>;
@@ -21,121 +19,120 @@ export function MarkdownNoteEditor({
 }) {
   const { draft, saveState, updateDraft, flush, beginComposition, endComposition } =
     useAutosavedText(value, onSave);
-  const [sourceMode, setSourceMode] = useState(false);
-  const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
-  const editorRef = useRef<HTMLTextAreaElement>(null);
-  const mirrorRef = useRef<HTMLDivElement>(null);
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const lines = useMemo(() => getNoteLines(draft), [draft]);
-  const firstLine = sourceMode ? 0 : lineAt(lines, selection?.start ?? -1);
-  const lastLine = sourceMode ? lines.length - 1 : lineAt(lines, selection?.end ?? -1);
-  const showSource = firstLine !== -1;
+  const [readOnlyMode, setReadOnlyMode] = useState(false);
+  const editorHostRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const focusOnMountRef = useRef(false);
 
-  const readSelection = (editor: HTMLTextAreaElement) => {
-    setSelection({ start: editor.selectionStart, end: editor.selectionEnd });
-  };
-
-  const editAt = (offset: number) => {
-    const editor = editorRef.current;
-    if (!editor) return;
-    editor.focus({ preventScroll: true });
-    editor.setSelectionRange(offset, offset);
-    readSelection(editor);
-  };
-
-  // Keep the complete document in one native textarea for IME, undo and selection.
-  // Only the selected source rows are exposed in the preview layout.
+  const callbacksRef = useRef({
+    updateDraft,
+    flush,
+    beginComposition,
+    endComposition,
+    onOpenLink,
+  });
   useLayoutEffect(() => {
-    const mirror = mirrorRef.current;
-    const viewport = viewportRef.current;
-    const editor = editorRef.current;
-    if (!mirror || !viewport || !editor || !showSource) return;
-    const measure = () => {
-      const first = mirror.children[firstLine] as HTMLElement;
-      const last = mirror.children[lastLine] as HTMLElement;
-      const origin = mirror.getBoundingClientRect().top;
-      const top = first.getBoundingClientRect().top - origin;
-      editor.style.top = `-${top}px`;
-      editor.style.height = `${Math.ceil(mirror.getBoundingClientRect().height)}px`;
-      viewport.style.height = `${Math.max(draft ? 0 : 52, last.getBoundingClientRect().bottom - origin - top)}px`;
+    callbacksRef.current = {
+      updateDraft,
+      flush,
+      beginComposition,
+      endComposition,
+      onOpenLink,
     };
-    measure();
-    if (selection && !sourceMode && selection.start === selection.end) {
-      viewport.scrollIntoView({ block: "nearest" });
-    }
-    const observer = new ResizeObserver(measure);
-    observer.observe(mirror);
-    return () => observer.disconnect();
-  }, [draft, firstLine, lastLine, selection, showSource, sourceMode]);
+  });
 
-  const renderPreview = (line: (typeof lines)[number]) => (
-    <NoteMarkdownPreview
-      key={line.start}
-      line={line}
-      keepEditorFocus={selection !== null}
-      onEdit={() => editAt(line.start + line.text.length)}
-      onOpenLink={onOpenLink}
-    />
-  );
+  const onOpenLinkRef = useRef(onOpenLink);
+  useLayoutEffect(() => {
+    onOpenLinkRef.current = onOpenLink;
+  }, [onOpenLink]);
+
+  const draftRef = useRef(draft);
+  useLayoutEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+
+  useEffect(() => {
+    if (readOnlyMode) return;
+    const host = editorHostRef.current;
+    if (!host) return;
+
+    const extensions = createMarkdownLivePreviewExtensions({
+      placeholderText: PLACEHOLDER,
+      onDocChange: (next) => callbacksRef.current.updateDraft(next),
+      onCompositionStart: () => callbacksRef.current.beginComposition(),
+      onCompositionEnd: (next) => callbacksRef.current.endComposition(next),
+      onBlur: () => callbacksRef.current.flush(),
+      onOpenLinkRef,
+    });
+
+    const view = new EditorView({
+      state: EditorState.create({
+        doc: draftRef.current,
+        extensions,
+      }),
+      parent: host,
+    });
+    viewRef.current = view;
+
+    if (focusOnMountRef.current) {
+      focusOnMountRef.current = false;
+      view.focus();
+    }
+
+    return () => {
+      view.destroy();
+      viewRef.current = null;
+    };
+  }, [readOnlyMode]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || readOnlyMode) return;
+    const currentDoc = view.state.doc.toString();
+    if (currentDoc !== draft) {
+      view.dispatch({
+        changes: { from: 0, to: currentDoc.length, insert: draft },
+        annotations: Transaction.addToHistory.of(false),
+      });
+    }
+  }, [draft, readOnlyMode]);
+
+  const toggleReadOnlyMode = () => {
+    if (readOnlyMode) {
+      focusOnMountRef.current = true;
+      setReadOnlyMode(false);
+    } else {
+      flush();
+      setReadOnlyMode(true);
+    }
+  };
 
   return (
-    <div className="qb-note mt-5">
+    <div
+      className="qb-note mt-5"
+      data-note-mode={readOnlyMode ? "reading" : "live"}
+      data-note-value={draft}
+    >
       <button
         type="button"
         className="qb-note-mode"
-        title={sourceMode ? "切换到 Markdown 实时预览" : "查看完整 Markdown 源码"}
-        aria-label={sourceMode ? "切换到 Markdown 实时预览" : "查看完整 Markdown 源码"}
+        title={readOnlyMode ? "切换到编辑模式（实时预览）" : "切换到阅读模式（只读）"}
+        aria-label={readOnlyMode ? "切换到编辑模式（实时预览）" : "切换到阅读模式（只读）"}
+        aria-pressed={readOnlyMode}
         onKeyDown={(event) => event.stopPropagation()}
-        onClick={() => {
-          if (sourceMode) {
-            setSourceMode(false);
-            setSelection(null);
-          } else {
-            setSourceMode(true);
-            editAt(editorRef.current?.selectionEnd ?? draft.length);
-          }
-        }}
+        onClick={toggleReadOnlyMode}
       >
-        {sourceMode ? <Eye size={15} /> : <Code2 size={15} />}
+        {readOnlyMode ? <Pencil size={14} /> : <BookOpen size={15} />}
       </button>
+
       <div className="qb-note-body">
-        {showSource ? lines.slice(0, firstLine).map(renderPreview) : null}
-        {!showSource && (
-          draft
-            ? lines.map(renderPreview)
-            : <div className="qb-note-placeholder" onClick={() => editAt(0)}>{placeholder}</div>
-        )}
-        <div ref={viewportRef} className="qb-note-viewport" style={showSource ? undefined : { height: 0 }}>
-          <textarea
-            ref={editorRef}
-            aria-label="Markdown 批注"
-            rows={1}
-            value={draft}
-            placeholder={placeholder}
-            className="qb-note-source"
-            onFocus={(event) => readSelection(event.currentTarget)}
-            onSelect={(event) => readSelection(event.currentTarget)}
-            onChange={(event) => {
-              updateDraft(event.currentTarget.value);
-              readSelection(event.currentTarget);
-            }}
-            onCompositionStart={beginComposition}
-            onCompositionEnd={(event) => endComposition(event.currentTarget.value)}
-            onBlur={() => {
-              setSelection(null);
-              flush();
-            }}
-          />
-        </div>
-        {showSource ? lines.slice(lastLine + 1).map(renderPreview) : null}
-        {showSource && (
-          <div className="qb-note-measure" aria-hidden="true">
-            <div ref={mirrorRef} className="qb-note-mirror">
-              {lines.map((line) => <div key={line.start}>{line.text || "\u200b"}</div>)}
-            </div>
-          </div>
+        {readOnlyMode ? (
+          <NoteMarkdownReader value={draft} onOpenLink={onOpenLink} />
+        ) : (
+          <div ref={editorHostRef} className="qb-note-cm" />
         )}
       </div>
+
       {saveState !== "idle" && (
         <div className={`qb-note-status${saveState === "saved" ? " is-saved" : ""}`} role="status">
           {saveState === "saved" && <Check size={11} />}

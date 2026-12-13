@@ -1,3 +1,4 @@
+import { useFirstHint } from "../../shared/useFirstHint";
 import {
   Check,
   ChevronLeft,
@@ -11,6 +12,7 @@ import {
   RotateCcw,
   Search,
   Sparkles,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
@@ -39,6 +41,8 @@ import {
   type DrawerDropTarget,
 } from "./DrawerGroupRail";
 import {
+  filterAndRankSearchRecords,
+  findTextSnippet,
   formatCardQuickCopy,
   formatCompactDate,
   formatListSourceName,
@@ -48,9 +52,10 @@ import {
   getNextDrawerPalette,
   getPrimaryQuestionTitle,
   getTrashRemainingDays,
+  hasAnySearchTokenMatch,
   isDraftStatus,
   isUnreadDraftRecord,
-  matchesSearchFilter,
+  splitTextBySearchTokens,
   tokenizeSearchQuery,
   type TagSaveUndoInfo,
   type TagStat,
@@ -78,6 +83,7 @@ interface RecordsTabViewProps {
   onSaveBeaconText: (id: number, text: string) => Promise<void>;
   onSaveUserNote: (id: number, note: string) => Promise<void>;
   onSaveBeaconTags: (id: number, tags: string[], undoInfo?: TagSaveUndoInfo) => Promise<void>;
+  onToggleStarBeacon: (id: number, starred: boolean) => Promise<void>;
   onMarkRecordViewed: (id: number) => void;
   onEscapeRecord: (id: number) => Promise<void>;
   onCopyMarkdown: (text: string) => Promise<void>;
@@ -100,45 +106,61 @@ interface RecordsTabViewProps {
   onDetailOpenChange?: (open: boolean) => void;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function renderHighlightedText(text: string, tokens: readonly string[]): ReactNode {
+function renderHighlightedText(
+  text: string,
+  tokens: readonly string[],
+  variant: "title" | "body" = "body",
+): ReactNode {
   if (!text || tokens.length === 0) return text;
-  const sorted = [...tokens].sort((a, b) => b.length - a.length);
-  const pattern = new RegExp(`(${sorted.map(escapeRegExp).join("|")})`, "gi");
-  const parts = text.split(pattern);
-  if (parts.length <= 1) return text;
-  return parts.map((part, idx) =>
-    idx % 2 === 1 ? (
-      <mark key={idx} className="qb-drawer-highlight">
-        {part}
+  const segments = splitTextBySearchTokens(text, tokens);
+  if (segments.length <= 1 && !segments[0]?.highlighted) return text;
+  const markClass = variant === "title" ? "qb-drawer-highlight-title" : "qb-drawer-highlight";
+  return segments.map((seg, idx) =>
+    seg.highlighted ? (
+      <mark key={idx} className={markClass}>
+        {seg.text}
       </mark>
     ) : (
-      <Fragment key={idx}>{part}</Fragment>
+      <Fragment key={idx}>{seg.text}</Fragment>
     ),
   );
 }
 
-function findContextSnippet(
-  contextText: string | null | undefined,
+/** 仅当主视野（标题、选区、批注、已展示来源）都未命中搜索词时，提取底脚原位证据（标签或完整来源片段） */
+function resolveHiddenSearchEvidence(
+  rec: BeaconRecordItem,
   tokens: readonly string[],
-): string | null {
-  const cleaned = contextText?.replace(/\s+/g, " ").trim();
-  if (!cleaned || tokens.length === 0) return null;
-  const lower = cleaned.toLowerCase();
-  let earliest = -1;
-  for (const token of tokens) {
-    const idx = lower.indexOf(token.toLowerCase());
-    if (idx !== -1 && (earliest === -1 || idx < earliest)) {
-      earliest = idx;
+  visibleFields: {
+    primaryTitle: string;
+    displayContext: string;
+    displayNote: string;
+    shownSource: string | null;
+    fullSource: string;
+  },
+): { tags: string[]; sourceSnippet: string | null } {
+  if (tokens.length === 0) return { tags: [], sourceSnippet: null };
+  const visibleAlreadyHit =
+    hasAnySearchTokenMatch(visibleFields.primaryTitle, tokens) ||
+    hasAnySearchTokenMatch(visibleFields.displayContext, tokens) ||
+    hasAnySearchTokenMatch(visibleFields.displayNote, tokens) ||
+    hasAnySearchTokenMatch(visibleFields.shownSource, tokens);
+  if (visibleAlreadyHit) return { tags: [], sourceSnippet: null };
+
+  const matchedTags = rec.topicTags
+    .filter((tag) => hasAnySearchTokenMatch(tag, tokens))
+    .slice(0, 2);
+  if (matchedTags.length > 0) {
+    return { tags: matchedTags, sourceSnippet: null };
+  }
+
+  const sourceCandidates = [visibleFields.fullSource, rec.sourceTitle, rec.sourceApp];
+  for (const candidate of sourceCandidates) {
+    const snippet = findTextSnippet(candidate, tokens);
+    if (snippet) {
+      return { tags: [], sourceSnippet: snippet };
     }
   }
-  if (earliest === -1) return null;
-  const start = Math.max(0, earliest - 18);
-  const end = Math.min(cleaned.length, earliest + 72);
-  return `${start > 0 ? "…" : ""}${cleaned.slice(start, end)}${end < cleaned.length ? "…" : ""}`;
+  return { tags: [], sourceSnippet: null };
 }
 
 const MAX_DRAWER_THUMB_CACHE = 40;
@@ -651,6 +673,7 @@ export function RecordsTabView({
   onSaveBeaconText,
   onSaveUserNote,
   onSaveBeaconTags,
+  onToggleStarBeacon,
   onMarkRecordViewed,
   onEscapeRecord,
   onCopyMarkdown,
@@ -680,6 +703,8 @@ export function RecordsTabView({
   const [showSinglesInSuggest, setShowSinglesInSuggest] = useState(false);
   // 正常态视角："draft" = 上方前场草稿（默认），"unfiled" = 下方抽屉未分组，number = 某分组 id
   const [activeBucket, setActiveBucket] = useState<DrawerBucket>("draft");
+  // 当前视角星标筛选开关（切桶或本视图星标归零时自动复位）
+  const [starOnly, setStarOnly] = useState(false);
   // 搜索态二次聚焦：null = 全部命中，"draft" / "unfiled" / number = 仅该区命中
   const [searchFocusBucket, setSearchFocusBucket] = useState<DrawerBucket | null>(null);
   // 居中详情浮笺当前记录 id
@@ -913,7 +938,7 @@ export function RecordsTabView({
 
   const allSearchMatches = useMemo(() => {
     if (!hasActiveFilter) return [];
-    return drawerRecords.filter((rec) => matchesSearchFilter(rec, effectiveQuery, selectedTags));
+    return filterAndRankSearchRecords(drawerRecords, effectiveQuery, selectedTags);
   }, [drawerRecords, effectiveQuery, hasActiveFilter, selectedTags]);
 
   const { searchHitCountByGroup, searchDraftHitCount, searchUnfiledHitCount } = useMemo(() => {
@@ -937,7 +962,12 @@ export function RecordsTabView({
     };
   }, [allSearchMatches, resolveRecordBucket]);
 
-  const visibleRecords = useMemo(() => {
+  // 切换抽屉或进出废纸篓时重置当前视图星标筛选
+  useEffect(() => {
+    setStarOnly(false);
+  }, [activeBucket, inTrash]);
+
+  const baseVisibleRecords = useMemo(() => {
     if (hasActiveFilter) {
       if (searchFocusBucket === "draft") {
         return allSearchMatches.filter((rec) => resolveRecordBucket(rec) === "draft");
@@ -963,6 +993,31 @@ export function RecordsTabView({
     searchFocusBucket,
     unfiledRecords,
   ]);
+
+  const viewStarredCount = useMemo(
+    () => baseVisibleRecords.filter((rec) => rec.starredAt !== null).length,
+    [baseVisibleRecords],
+  );
+
+  // 当前视图星标清零时自动退出筛选，避免出现无意义的空态
+  useEffect(() => {
+    if (starOnly && viewStarredCount === 0) {
+      setStarOnly(false);
+    }
+  }, [starOnly, viewStarredCount]);
+
+  // 左侧卡片严格保持原有时间倒序排列，不做星标置顶隔离
+  const visibleRecords = useMemo(
+    () => (starOnly ? baseVisibleRecords.filter((rec) => rec.starredAt !== null) : baseVisibleRecords),
+    [baseVisibleRecords, starOnly],
+  );
+
+  const [showGroupHint, dismissGroupHint] = useFirstHint(
+    "group",
+    !inTrash && !composingDraft && detailRecordId === null && !hasActiveFilter &&
+      !starOnly && (activeBucket === "draft" || activeBucket === "unfiled") &&
+      visibleRecords.length >= 2,
+  );
 
   const openDetailRecord = useCallback(
     (rec: BeaconRecordItem) => {
@@ -1020,6 +1075,7 @@ export function RecordsTabView({
       const palette = getNextDrawerPalette(drawerGroups);
       const created = await onCreateDrawerGroup("新建分组", palette, beaconIds);
       if (!created) return;
+      if (beaconIds.length >= 2) dismissGroupHint();
       setInTrash(false);
       setConfirmEmptyTrash(false);
       setTrashDetailId(null);
@@ -1029,7 +1085,7 @@ export function RecordsTabView({
       setEditingGroupId(created.id);
       triggerGroupSettle(created.id);
     },
-    [drawerGroups, hasActiveFilter, onCreateDrawerGroup, triggerGroupSettle],
+    [dismissGroupHint, drawerGroups, hasActiveFilter, onCreateDrawerGroup, triggerGroupSettle],
   );
 
   const handleMoveToGroupWithSettle = useCallback(
@@ -1119,7 +1175,7 @@ export function RecordsTabView({
 
   const visibleTrashedRecords = useMemo(() => {
     if (!effectiveTrashQuery) return trashedRecords;
-    return trashedRecords.filter((rec) => matchesSearchFilter(rec, effectiveTrashQuery, []));
+    return filterAndRankSearchRecords(trashedRecords, effectiveTrashQuery, []);
   }, [effectiveTrashQuery, trashedRecords]);
 
   const trashDetailRecord = useMemo(() => {
@@ -1248,7 +1304,7 @@ export function RecordsTabView({
         {inTrash ? (
           <div
             data-drawer-trash-view="true"
-            className={`qb-scroll flex-1 overflow-y-auto px-6 pt-4 ${
+            className={`qb-scroll qb-drawer-main-scroll flex-1 overflow-y-auto px-6 pt-4 ${
               visibleTrashedRecords.length === 0 ? "pb-0" : "pb-8"
             }`}
           >
@@ -1400,7 +1456,7 @@ export function RecordsTabView({
                   const cleanedContext = rec.contextText?.replace(/\s+/g, " ").trim() ?? "";
                   const contextSnippet =
                     trashSearchTokens.length > 0
-                      ? findContextSnippet(rec.contextText, trashSearchTokens)
+                      ? findTextSnippet(rec.contextText, trashSearchTokens)
                       : null;
                   const distinctContext =
                     cleanedContext &&
@@ -1409,7 +1465,18 @@ export function RecordsTabView({
                       ? cleanedContext
                       : "";
                   const displayContext = contextSnippet ?? distinctContext;
-                  const notePreview = formatNoteCardPreview(rec.userNote);
+                  const rawNotePreview = formatNoteCardPreview(rec.userNote);
+                  const notePreview =
+                    trashSearchTokens.length > 0
+                      ? findTextSnippet(rawNotePreview, trashSearchTokens) ?? rawNotePreview
+                      : rawNotePreview;
+                  const trashEvidence = resolveHiddenSearchEvidence(rec, trashSearchTokens, {
+                    primaryTitle,
+                    displayContext,
+                    displayNote: notePreview,
+                    shownSource: listSource,
+                    fullSource,
+                  });
                   const remainingDays = getTrashRemainingDays(rec.trashedAt);
                   const busy = trashBusyId === rec.id;
 
@@ -1433,7 +1500,7 @@ export function RecordsTabView({
                         style={{ color: "var(--text-secondary)" }}
                       >
                         {trashSearchTokens.length > 0
-                          ? renderHighlightedText(primaryTitle, trashSearchTokens)
+                          ? renderHighlightedText(primaryTitle, trashSearchTokens, "title")
                           : primaryTitle}
                       </div>
 
@@ -1470,7 +1537,11 @@ export function RecordsTabView({
                               style={{ color: "var(--text-muted)" }}
                             >
                               <div className="truncate" title={fullSource}>
-                                {listSource ?? "画面现场"}
+                                {listSource
+                                  ? trashSearchTokens.length > 0
+                                    ? renderHighlightedText(listSource, trashSearchTokens)
+                                    : listSource
+                                  : "画面现场"}
                               </div>
                               <div className="text-[10.5px]" style={{ color: "var(--text-faint)" }}>
                                 截图现场
@@ -1532,20 +1603,38 @@ export function RecordsTabView({
                               </span>
                             </>
                           )}
-                          {!hasImage && listSource && (
+                          {(trashEvidence.sourceSnippet || (!hasImage && listSource)) && (
                             <>
                               <span
-                                className="max-w-[110px] truncate"
+                                className="max-w-[125px] truncate"
                                 title={fullSource}
                                 style={{ color: "var(--text-muted)", opacity: 0.85 }}
                               >
-                                {listSource}
+                                {trashEvidence.sourceSnippet
+                                  ? renderHighlightedText(
+                                      trashEvidence.sourceSnippet,
+                                      trashSearchTokens,
+                                    )
+                                  : trashSearchTokens.length > 0 && listSource
+                                    ? renderHighlightedText(listSource, trashSearchTokens)
+                                    : listSource}
                               </span>
                               <span aria-hidden="true" style={{ opacity: 0.45 }}>
                                 ·
                               </span>
                             </>
                           )}
+                          {trashEvidence.tags.map((tag) => (
+                            <Fragment key={tag}>
+                              <span className="qb-search-tag-evidence" title={`命中标签 #${tag}`}>
+                                <span className="shrink-0">#</span>
+                                <span className="truncate">{tag}</span>
+                              </span>
+                              <span aria-hidden="true" style={{ opacity: 0.45 }}>
+                                ·
+                              </span>
+                            </Fragment>
+                          ))}
                           <span
                             className="qb-mono shrink-0 text-[10.5px]"
                             style={
@@ -1626,7 +1715,7 @@ export function RecordsTabView({
           </div>
         ) : (
           <div
-            className={`qb-scroll flex-1 overflow-y-auto px-6 pt-4 ${
+            className={`qb-scroll qb-drawer-main-scroll flex-1 overflow-y-auto px-6 pt-4 ${
               visibleRecords.length === 0 ? "pb-0" : "pb-8"
             }`}
           >
@@ -1878,8 +1967,8 @@ export function RecordsTabView({
             </button>
           </div>
 
-          {/* 视角标题行 */}
-          <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
+          {/* 视角标题行（恒定 24px 高度，避免星标筛选钮显隐引发下方卡片区上下跳动） */}
+          <div className="mb-2.5 flex min-h-[24px] shrink-0 items-center justify-between gap-3">
             <div className="flex min-w-0 items-baseline gap-2">
               {hasActiveFilter ? (
                 <>
@@ -1899,7 +1988,7 @@ export function RecordsTabView({
                     className="qb-mono text-[12px] leading-[18px]"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    {visibleRecords.length}
+                    {baseVisibleRecords.length}
                   </span>
                   {searchFocusBucket !== null && (
                     <button
@@ -1932,7 +2021,7 @@ export function RecordsTabView({
                     className="qb-mono text-[12px] leading-[18px]"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    {visibleRecords.length}
+                    {baseVisibleRecords.length}
                   </span>
                 </>
               ) : activeBucket === "unfiled" ? (
@@ -1952,7 +2041,7 @@ export function RecordsTabView({
                     className="qb-mono text-[12px] leading-[18px]"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    {visibleRecords.length}
+                    {baseVisibleRecords.length}
                   </span>
                 </>
               ) : (
@@ -1975,7 +2064,7 @@ export function RecordsTabView({
                     className="qb-mono text-[12px] leading-[18px]"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    {visibleRecords.length}
+                    {baseVisibleRecords.length}
                   </span>
                   {unreadDraftCount > 0 && (
                     <span
@@ -2004,20 +2093,47 @@ export function RecordsTabView({
               )}
             </div>
 
-            {!hasActiveFilter && (
+            {showGroupHint && (
+              <button type="button" className="qb-hint qb-hint-group" data-hint="group"
+                onClick={dismissGroupHint}>
+                将卡片拖到另一张上，即可新建分组 <X size={12} />
+              </button>
+            )}
+            {viewStarredCount > 0 ? (
+              <button
+                type="button"
+                data-drawer-star-filter="true"
+                data-active={starOnly ? "true" : undefined}
+                aria-pressed={starOnly}
+                title={starOnly ? "点击退出星标筛选" : `仅看本视图星标（${viewStarredCount} 条）`}
+                onClick={() => setStarOnly((v) => !v)}
+                className="qb-drawer-star-filter shrink-0"
+              >
+                <Star
+                  size={11.5}
+                  className="shrink-0"
+                  fill={starOnly ? "currentColor" : "none"}
+                  style={starOnly ? { color: "var(--accent-beacon)" } : undefined}
+                />
+                <span className="inline-flex items-center gap-1 leading-none">
+                  <span>星标</span>
+                  <span className="tabular-nums" style={{ opacity: starOnly ? 1 : 0.78 }}>
+                    {viewStarredCount}
+                  </span>
+                </span>
+              </button>
+            ) : !hasActiveFilter && !showGroupHint ? (
               <span
                 className="shrink-0 text-[11px]"
                 style={{ color: "var(--text-faint)" }}
               >
                 {activeGroup
                   ? "拖至右侧换组、退回未分组或移回草稿"
-                  : visibleRecords.length >= 2
-                    ? "叠放建组 / 拖入右侧 →"
-                    : visibleRecords.length === 1
-                      ? "拖入右侧抽屉 →"
-                      : ""}
+                  : visibleRecords.length > 0
+                    ? "拖入右侧抽屉 →"
+                    : ""}
               </span>
-            )}
+            ) : null}
           </div>
 
           {/* 卡片网格或空态 */}
@@ -2068,7 +2184,7 @@ export function RecordsTabView({
                   const cleanedContext = rec.contextText?.replace(/\s+/g, " ").trim() ?? "";
                   const contextSnippet =
                     hasActiveFilter && searchTokens.length > 0
-                      ? findContextSnippet(rec.contextText, searchTokens)
+                      ? findTextSnippet(rec.contextText, searchTokens)
                       : null;
                   const distinctContext =
                     cleanedContext &&
@@ -2077,8 +2193,21 @@ export function RecordsTabView({
                       ? cleanedContext
                       : "";
                   const displayContext = contextSnippet ?? distinctContext;
-                  const notePreview = formatNoteCardPreview(rec.userNote);
+                  const rawNotePreview = formatNoteCardPreview(rec.userNote);
+                  const notePreview =
+                    hasActiveFilter && searchTokens.length > 0
+                      ? findTextSnippet(rawNotePreview, searchTokens) ?? rawNotePreview
+                      : rawNotePreview;
                   const sourceShownInContext = hasImage && !displayContext && Boolean(listSource);
+                  const hiddenSearchEvidence = hasActiveFilter
+                    ? resolveHiddenSearchEvidence(rec, searchTokens, {
+                        primaryTitle,
+                        displayContext,
+                        displayNote: notePreview,
+                        shownSource: listSource,
+                        fullSource,
+                      })
+                    : { tags: [], sourceSnippet: null };
 
                   const isDraggingThisCard =
                     dragPayload?.kind === "card" && dragPayload.beaconId === rec.id;
@@ -2092,6 +2221,7 @@ export function RecordsTabView({
                   const isStackDropActive =
                     canStackDropOnThisCard && stackDropCardId === rec.id;
                   const isCopied = copiedCardId === rec.id;
+                  const isStarred = rec.starredAt !== null;
                   const statusInlineHint =
                     rec.status === "queued" || rec.status === "processing"
                       ? "整理中"
@@ -2157,7 +2287,7 @@ export function RecordsTabView({
                     >
                       {/* 搜索态轻标所属区/分组（常态隐藏，让原话成为第一视觉落点） */}
                       {hasActiveFilter && (
-                        <div className="flex items-center gap-1.5 text-[11px]">
+                        <div className="flex items-center gap-1.5 text-[11.5px]">
                           {recGroup ? (
                             <span className="inline-flex min-w-0 items-center gap-1 font-medium">
                               <span
@@ -2210,7 +2340,7 @@ export function RecordsTabView({
                         {isStackDropActive
                           ? "松手将这两张合并为新分组"
                           : hasActiveFilter
-                            ? renderHighlightedText(primaryTitle, searchTokens)
+                            ? renderHighlightedText(primaryTitle, searchTokens, "title")
                             : primaryTitle}
                       </div>
 
@@ -2220,8 +2350,8 @@ export function RecordsTabView({
                           <div className="relative flex items-center gap-2.5 pl-2.5">
                             <span aria-hidden="true" className="qb-drawer-whisper-spine" />
                             <div
-                              className="line-clamp-2 min-w-0 flex-1 text-[11.5px] leading-[1.5]"
-                              style={{ color: "var(--text-muted)" }}
+                              className="line-clamp-2 min-w-0 flex-1 text-[12px] leading-[1.5]"
+                              style={{ color: "var(--drawer-context)" }}
                             >
                               {hasActiveFilter
                                 ? renderHighlightedText(displayContext, searchTokens)
@@ -2244,11 +2374,15 @@ export function RecordsTabView({
                               height={40}
                             />
                             <div
-                              className="min-w-0 flex-1 text-[11px] leading-[1.45]"
-                              style={{ color: "var(--text-muted)" }}
+                              className="min-w-0 flex-1 text-[11.5px] leading-[1.45]"
+                              style={{ color: "var(--drawer-meta)" }}
                             >
                               <div className="truncate" title={fullSource}>
-                                {listSource ?? "画面现场"}
+                                {listSource
+                                  ? hasActiveFilter
+                                    ? renderHighlightedText(listSource, searchTokens)
+                                    : listSource
+                                  : "画面现场"}
                               </div>
                               <div className="text-[10.5px]" style={{ color: "var(--text-faint)" }}>
                                 截图现场
@@ -2257,8 +2391,8 @@ export function RecordsTabView({
                           </div>
                         ) : (
                           <div
-                            className="relative pl-2.5 text-[11.5px] leading-[1.5]"
-                            style={{ color: "var(--text-muted)" }}
+                            className="relative pl-2.5 text-[12px] leading-[1.5]"
+                            style={{ color: "var(--drawer-context)" }}
                           >
                             <span aria-hidden="true" className="qb-drawer-whisper-spine" />
                             <div className="line-clamp-2">
@@ -2273,8 +2407,8 @@ export function RecordsTabView({
                       {/* 第三层：个人批注轻回声（素纸轻墨，与外部现场分层） */}
                       {!isStackDropActive && notePreview && (
                         <div
-                          className="flex items-start gap-1.5 text-[11.5px] leading-[1.5]"
-                          style={{ color: "var(--text-muted)" }}
+                          className="flex items-start gap-1.5 text-[12.5px] leading-[1.5]"
+                          style={{ color: "var(--drawer-excerpt)" }}
                         >
                           <PenLine
                             size={10.5}
@@ -2291,20 +2425,26 @@ export function RecordsTabView({
 
                       {/* 第四层：静默底脚 + 右下角轻图标复制钮 */}
                       <div
-                        className="mt-auto flex min-h-[22px] items-center justify-between gap-2 pt-0.5 text-[11px]"
-                        style={{ color: "var(--text-faint)" }}
+                        className="mt-auto flex min-h-[22px] items-center justify-between gap-2 pt-0.5 text-[11.5px]"
+                        style={{ color: "var(--drawer-meta)" }}
                       >
                         <div className="flex min-w-0 items-center gap-1.5">
-                          {!sourceShownInContext && listSource && (
+                          {(hiddenSearchEvidence.sourceSnippet ||
+                            (!sourceShownInContext && listSource)) && (
                             <>
                               <span
                                 className="max-w-[140px] truncate"
                                 title={fullSource}
-                                style={{ color: "var(--text-muted)", opacity: 0.9 }}
+                                style={{ color: "var(--drawer-meta)" }}
                               >
-                                {hasActiveFilter
-                                  ? renderHighlightedText(listSource, searchTokens)
-                                  : listSource}
+                                {hiddenSearchEvidence.sourceSnippet
+                                  ? renderHighlightedText(
+                                      hiddenSearchEvidence.sourceSnippet,
+                                      searchTokens,
+                                    )
+                                  : hasActiveFilter && listSource
+                                    ? renderHighlightedText(listSource, searchTokens)
+                                    : listSource}
                               </span>
                               <span aria-hidden="true" style={{ opacity: 0.45 }}>
                                 ·
@@ -2312,7 +2452,7 @@ export function RecordsTabView({
                             </>
                           )}
                           <span
-                            className="qb-mono shrink-0 text-[10.5px]"
+                            className="qb-mono shrink-0"
                             title={formatShortTime(rec.createdAt)}
                             style={
                               isUnread
@@ -2322,6 +2462,21 @@ export function RecordsTabView({
                           >
                             {formatCompactDate(rec.createdAt)}
                           </span>
+                          {hiddenSearchEvidence.tags.map((tag) => (
+                            <Fragment key={tag}>
+                              <span aria-hidden="true" style={{ opacity: 0.45 }}>
+                                ·
+                              </span>
+                              <span
+                                data-search-tag-evidence={tag}
+                                className="qb-search-tag-evidence"
+                                title={`命中标签 #${tag}`}
+                              >
+                                <span className="shrink-0">#</span>
+                                <span className="truncate">{tag}</span>
+                              </span>
+                            </Fragment>
+                          ))}
                           {statusInlineHint && (
                             <>
                               <span aria-hidden="true" style={{ opacity: 0.45 }}>
@@ -2342,7 +2497,7 @@ export function RecordsTabView({
                           )}
                         </div>
 
-                        <div className="relative flex h-[22px] min-w-[26px] shrink-0 items-center justify-end">
+                        <div className="-mr-1 flex h-[22px] shrink-0 items-center justify-end gap-0.5">
                           <button
                             type="button"
                             data-card-copy-btn={rec.id}
@@ -2353,9 +2508,25 @@ export function RecordsTabView({
                               e.stopPropagation();
                               void handleQuickCopy(rec);
                             }}
-                            className="qb-drawer-card-copy absolute right-0 inline-flex h-[24px] w-[24px] cursor-pointer items-center justify-center rounded-[6px] border-0 p-0"
+                            className="qb-drawer-card-copy inline-flex h-[24px] w-[24px] cursor-pointer items-center justify-center rounded-[6px] border-0 p-0"
                           >
                             {isCopied ? <Check size={12.5} /> : <Copy size={12.5} />}
+                          </button>
+
+                          <button
+                            type="button"
+                            data-card-star-btn={rec.id}
+                            data-starred={isStarred ? "true" : undefined}
+                            aria-label={isStarred ? "取消星标" : "标星"}
+                            aria-pressed={isStarred}
+                            title={isStarred ? "取消星标" : "标星"}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void onToggleStarBeacon(rec.id, !isStarred);
+                            }}
+                            className="qb-drawer-card-star inline-flex h-[24px] w-[24px] cursor-pointer items-center justify-center rounded-[6px] border-0 p-0"
+                          >
+                            <Star size={12.5} fill={isStarred ? "currentColor" : "none"} />
                           </button>
                         </div>
                       </div>
@@ -2542,6 +2713,7 @@ export function RecordsTabView({
           onSaveBeaconText={onSaveBeaconText}
           onSaveUserNote={onSaveUserNote}
           onSaveBeaconTags={onSaveBeaconTags}
+          onToggleStar={(starred) => onToggleStarBeacon(detailRecord.id, starred)}
           onEscapeRecord={onEscapeRecord}
           onCopyMarkdown={onCopyMarkdown}
           onOpenAnchor={onOpenAnchor}

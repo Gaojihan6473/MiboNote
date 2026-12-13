@@ -10,6 +10,8 @@ static EDGE_ANCHOR_Y_PERMILLE: AtomicU32 = AtomicU32::new(500);
 static EDGE_SCALE_PERMILLE: AtomicU32 = AtomicU32::new(1000);
 /// 用户正在上下拖动右侧停靠小块时置 true，保持交互开启。
 pub static EDGE_DRAGGING: AtomicBool = AtomicBool::new(false);
+/// 仅在首次提示可见时允许从耳片横移至胶囊，不扩大悬停入口。
+pub static EDGE_HINT_VISIBLE: AtomicBool = AtomicBool::new(false);
 /// 气泡输入窗当前展开时置 true，暂停边缘悬停探测。
 pub static CAPTURE_OPEN: AtomicBool = AtomicBool::new(false);
 /// 用户通过托盘右键隐藏右缘停靠信标时置 true，暂停边缘热区唤醒（不影响键盘双击唤起）。
@@ -100,7 +102,7 @@ pub fn spawn_edge_probe(tx: SyncSender<EdgeProbeEvent>) {
                 let enter_width = ((if is_revealed { 36.0 } else { 28.0 }) * scale).round() as i32;
                 let in_tab_enter =
                     px >= work.right - enter_width && px <= work.right + 4 && in_tab_y;
-                // 悬停保活左界精准包覆「耳片(42/49px) + 5px 间距 + 24px 主面板圆钮 + 防抖余量」
+                // 悬停保活左界精准包覆「耳片(44/49px) + 5px 间距 + 24px 主面板圆钮 + 防抖余量」
                 let keep_width = ((if is_revealed { 96.0 } else { 88.0 }) * scale).round() as i32;
                 let keep_left = work.right - keep_width;
                 let in_keep_hover = px >= keep_left
@@ -108,10 +110,15 @@ pub fn spawn_edge_probe(tx: SyncSender<EdgeProbeEvent>) {
                     && py >= anchor_y - keep_half_h
                     && py <= anchor_y + keep_half_h;
 
+                let in_hint = EDGE_HINT_VISIBLE.load(Ordering::Acquire)
+                    && px >= work.right - (crate::EDGE_WIN_LOGICAL_W * scale).round() as i32
+                    && px <= keep_left
+                    && (py - anchor_y).abs() <= (18.0 * scale).round() as i32;
+
                 if !hovered && in_tab_enter {
                     hovered = true;
                     let _ = tx.try_send(EdgeProbeEvent::HoverChanged(true));
-                } else if hovered && !in_keep_hover {
+                } else if hovered && !in_keep_hover && !in_hint {
                     hovered = false;
                     let _ = tx.try_send(EdgeProbeEvent::HoverChanged(false));
                 }

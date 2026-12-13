@@ -21,6 +21,9 @@
   --text-muted: #a8a29e;
   --text-settings-muted: #928c85;
   --text-faint: #b4aea8;
+  --drawer-excerpt: #736b65;
+  --drawer-context: color-mix(in srgb, var(--drawer-excerpt) 35%, var(--drawer-meta));
+  --drawer-meta: #928a83;
   --accent-beacon: #d97706;
   --accent-beacon-bg: rgba(217, 119, 6, 0.11);
   --accent-beacon-glow: rgba(217, 119, 6, 0.24);
@@ -35,6 +38,10 @@
   --status-ready-fg: #9a4f06;
   --status-ready-bg: rgba(217, 119, 6, 0.11);
   --status-ready-border: rgba(217, 119, 6, 0.34);
+  --search-hl-title-line: rgba(217, 119, 6, 0.30);
+  --search-hl-title-fg: #1c1917;
+  --search-hl-body-line: rgba(217, 119, 6, 0.28);
+  --search-hl-body-fg: #292524;
   --status-exported-dot: #2f6f5e;
   --status-exported-fg: #1f5446;
   --status-exported-bg: rgba(47, 111, 94, 0.10);
@@ -69,21 +76,18 @@
   --shadow-dock: -2px 3px 9px -2px rgba(28, 25, 23, 0.15);
   --shadow-dock-lit: -2px 0 8px -1px rgba(217, 119, 6, 0.18), var(--shadow-dock);
 
-  /* 右侧停靠小块（A2-2 半环闸门 · 光纤贴缘） */
+  /* 右侧停靠小块（Mibo 嵌合 · 光纤贴缘） */
   --dock-idle-width: 26px;
-  --dock-height: 48px;
-  --dock-radius: 12px;
-  --dock-mark-width: 31px;
-  --dock-mark-height: 28px;
-  --dock-mark-inset: 9px;
-  --dock-bg: #ece7de;
+  --dock-height: 44px;
+  --dock-radius: 14px;
+  --dock-mark-width: 30px;
+  --dock-mark-height: 30px;
+  --dock-mark-inset: 6px;
+  --dock-bg: #f7f5f0;
   --dock-bg-lit: #f4efe6;
   --dock-border-lit: rgba(217, 119, 6, 0.34);
-  --dock-logo-paper: #fdfcfa;
-  --dock-logo-ink: #1c1d21;
-  --dock-beam-muted: rgba(28, 25, 23, 0.16);
-  --dock-amber: #df840d;
-  --dock-amber-fold: #a85607;
+  --dock-logo-ink: #1a1b1d;
+  --dock-amber: #ff980a;
   --dock-orb: #d97706;
   --dock-orb-glow: rgba(217, 119, 6, 0.24);
   --dock-rail: rgba(217, 119, 6, 0.20);
@@ -237,6 +241,9 @@
   --text-muted: #71717a;
   --text-settings-muted: #71717a;
   --text-faint: #5e5e68;
+  --drawer-excerpt: var(--text-secondary);
+  --drawer-context: color-mix(in srgb, var(--drawer-excerpt) 35%, var(--drawer-meta));
+  --drawer-meta: #898992;
   --accent-beacon: #f59e0b;
   --accent-beacon-bg: rgba(245, 158, 11, 0.15);
   --accent-beacon-glow: rgba(245, 158, 11, 0.28);
@@ -251,6 +258,10 @@
   --status-ready-fg: #fbbf24;
   --status-ready-bg: rgba(245, 158, 11, 0.14);
   --status-ready-border: rgba(245, 158, 11, 0.36);
+  --search-hl-title-line: rgba(245, 158, 11, 0.38);
+  --search-hl-title-fg: #fffbeb;
+  --search-hl-body-line: rgba(245, 158, 11, 0.34);
+  --search-hl-body-fg: #f4f4f5;
   --status-exported-dot: #34d399;
   --status-exported-fg: #6ee7b7;
   --status-exported-bg: rgba(52, 211, 153, 0.13);
@@ -285,15 +296,12 @@
   --shadow-dock: -3px 4px 12px -2px rgba(0, 0, 0, 0.54);
   --shadow-dock-lit: -2px 0 9px -1px rgba(245, 158, 11, 0.22), var(--shadow-dock);
 
-  /* 右侧停靠小块（A2-2 半环闸门 · 光纤贴缘） */
-  --dock-bg: #232429;
+  /* 右侧停靠小块（Mibo 嵌合 · 光纤贴缘） */
+  --dock-bg: #202124;
   --dock-bg-lit: #262522;
   --dock-border-lit: rgba(245, 158, 11, 0.36);
-  --dock-logo-paper: #e8e5de;
-  --dock-logo-ink: #474a54;
-  --dock-beam-muted: rgba(255, 255, 255, 0.15);
-  --dock-amber: #ee9e1b;
-  --dock-amber-fold: #b86c08;
+  --dock-logo-ink: #faf8f3;
+  --dock-amber: #ff980a;
   --dock-orb: #ee9e1b;
   --dock-orb-glow: rgba(245, 158, 11, 0.26);
   --dock-rail: rgba(245, 158, 11, 0.22);

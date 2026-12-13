@@ -133,6 +133,7 @@ const SHORTCUT_GROUPS: { title: string; desc: string; items: ShortcutEntry[] }[]
     items: [
       { label: "写一张新草稿", keys: ["N"] },
       { label: "快速聚焦搜索框", keys: ["Ctrl", "K"], joiner: "+" },
+      { label: "标星或取消星标", hint: "详情浮笺内", keys: ["S"] },
       { label: "展开或收起 AI 线索", hint: "详情浮笺内", keys: ["Space"] },
       { label: "切换上 / 下一条", hint: "详情浮笺内", keys: ["←", "→"], joiner: "" },
       { label: "撤销扔进废纸篓", keys: ["Ctrl", "Z"], joiner: "+" },
@@ -1693,7 +1694,7 @@ export function SettingsTabView({
             className="qb-mono px-2.5 text-[11px]"
             style={{ color: "var(--text-settings-muted)" }}
           >
-            QueryBeacon v{appVersion}
+            Mibo Note v{appVersion}
           </div>
         </aside>
 

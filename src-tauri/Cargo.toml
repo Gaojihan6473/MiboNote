@@ -1,8 +1,8 @@
 [package]
 name = "querybeacon"
-version = "0.2.6"
-description = "认知信标 (QueryBeacon) - 发散型疑问捕获与异步消化工具"
-authors = ["QueryBeacon"]
+version = "0.2.7"
+description = "Mibo Note（认知信标）- 发散型疑问捕获与异步消化工具"
+authors = ["Mibo Note"]
 edition = "2021"
 
 [lib]
@@ -41,6 +41,7 @@ windows = { version = "0.58", features = [
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_System_DataExchange",
   "Win32_System_Memory",
+  "Win32_System_Registry",
   "Win32_System_Threading",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",

@@ -92,7 +92,7 @@ fn hide_capture_and_restore_focus(app: &AppHandle, flash_edge: bool, restore_foc
 
     if let Some(edge_win) = app.get_webview_window("beacon-edge") {
         let _ = edge_win.emit("beacon:edge-capture-open", false);
-        if flash_edge {
+        if flash_edge && edge_win.is_visible().unwrap_or(false) {
             let _ = edge_win.emit("beacon:capture-flash", ());
         }
     }
@@ -764,7 +764,7 @@ pub fn open_or_focus_review(app: &AppHandle, tab: ReviewTab) {
             tab.as_str()
         );
         match WebviewWindowBuilder::new(&app_handle, "beacon-review", WebviewUrl::App(url.into()))
-            .title("QueryBeacon")
+            .title("Mibo Note")
             .inner_size(980.0, 640.0)
             .min_inner_size(720.0, 520.0)
             .decorations(false)
@@ -777,9 +777,11 @@ pub fn open_or_focus_review(app: &AppHandle, tab: ReviewTab) {
             .minimizable(true)
             .disable_drag_drop_handler()
             .center()
-            .build()
+            .icon(crate::shell_icon::current())
+            .and_then(|builder| builder.build())
         {
             Ok(win) => {
+                crate::shell_icon::sync_taskbar(&win);
                 let win_for_events = win.clone();
                 let last_maximized = Arc::new(AtomicBool::new(win.is_maximized().unwrap_or(false)));
                 win.on_window_event(move |event| {
@@ -916,6 +918,21 @@ pub fn save_beacon_tags(
         .map_err(|e| e.to_string())?;
     let _ = app.emit("beacon:data-changed", ());
     Ok(saved)
+}
+
+#[tauri::command]
+pub fn set_beacon_starred(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    beacon_id: i64,
+    starred: bool,
+) -> Result<Option<i64>, String> {
+    let starred_at = state
+        .db
+        .set_beacon_starred(beacon_id, starred)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("beacon:data-changed", ());
+    Ok(starred_at)
 }
 
 #[tauri::command]
@@ -1665,6 +1682,11 @@ pub fn splash_ready(app: AppHandle) {
 #[tauri::command]
 pub fn finish_splash(app: AppHandle) {
     crate::complete_splash_handoff(&app);
+}
+
+#[tauri::command]
+pub fn set_edge_hint_visible(visible: bool) {
+    edge_probe::EDGE_HINT_VISIBLE.store(visible, Ordering::Release);
 }
 
 #[tauri::command]

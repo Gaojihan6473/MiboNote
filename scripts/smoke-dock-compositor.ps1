@@ -57,20 +57,28 @@ public static class DockCompositorFixture {
         }
     }
 
-    static void VerifyPointerHandoff(IntPtr edge, Rectangle workArea) {
+    static void VerifyPointerHandoff(IntPtr edge, Rectangle workArea, string resultPath) {
         var y = workArea.Top + workArea.Height / 2;
-        var outside = new Point(Math.Max(workArea.Left, workArea.Right - 300), y);
+        // Leave the entire 292 DIP first-use hint corridor, including at high DPI.
+        var scale = GetDpiForSystem() / 96.0;
+        var outside = new Point(Math.Max(workArea.Left, workArea.Right - (int)Math.Ceiling(300 * scale)), y);
+        var hint = new Point(workArea.Right - (int)Math.Round(160 * scale), y);
         var inside = new Point(workArea.Right - 8, y);
         Point original;
         if (!GetCursorPos(out original)) throw new Exception("Could not get the original cursor position");
         try {
             CheckPassThrough(edge, outside, true, "outside the hot zone");
             CheckPassThrough(edge, inside, false, "entering the hot zone");
+            CheckPassThrough(edge, hint, false, "crossing the first-use hint");
+            File.WriteAllText(resultPath + ".hint", "ready");
+            var wait = Stopwatch.StartNew();
+            while (!File.Exists(resultPath + ".clicked") && wait.ElapsedMilliseconds < 4500)
+                System.Threading.Thread.Sleep(10);
             CheckPassThrough(edge, outside, true, "leaving the hot zone");
             CheckPassThrough(edge, inside, false, "re-entering the hot zone");
         } finally {
             Point current;
-            if (GetCursorPos(out current) && (current == inside || current == outside)) {
+            if (GetCursorPos(out current) && (current == inside || current == hint || current == outside)) {
                 SetCursorPos(original.X, original.Y);
             }
         }
@@ -81,10 +89,10 @@ public static class DockCompositorFixture {
         var area = Screen.PrimaryScreen.WorkingArea;
         var scale = GetDpiForSystem() / 96.0;
         var sampleWidth = (int)Math.Ceiling(64 * scale);
-        var sampleY = area.Top + (int)Math.Round(area.Height / 2.0 + 17 * scale);
+        var sampleY = area.Top + (int)Math.Round(area.Height / 2.0 + 13 * scale);
         var background = Color.FromArgb(29, 173, 127);
-        var paper = Color.FromArgb(236, 231, 222);
-        var dark = Color.FromArgb(35, 36, 41);
+        var paper = Color.FromArgb(247, 245, 240);
+        var dark = Color.FromArgb(32, 33, 36);
         var frames = new List<object>();
         using (var backdrop = new Backdrop())
         using (var stripe = new Bitmap(sampleWidth, 1))
@@ -107,8 +115,8 @@ public static class DockCompositorFixture {
                 Application.DoEvents();
                 System.Threading.Thread.Sleep(4);
                 DwmFlush();
-                var splash = FindWindow(null, "QueryBeacon Intro");
-                var edge = FindWindow(null, "QueryBeacon Edge");
+                var splash = FindWindow(null, "Mibo Note Intro");
+                var edge = FindWindow(null, "Mibo Note Edge");
                 bool splashVisible = IsWindowVisible(splash);
                 bool edgeVisible = IsWindowVisible(edge);
                 if (!splashVisible && !edgeVisible && frames.Count == 0) continue;
@@ -138,7 +146,7 @@ public static class DockCompositorFixture {
         }
         string pointerError = null;
         try {
-            VerifyPointerHandoff(FindWindow(null, "QueryBeacon Edge"), area);
+            VerifyPointerHandoff(FindWindow(null, "Mibo Note Edge"), area, resultPath);
         } catch (Exception ex) {
             pointerError = ex.Message;
         }

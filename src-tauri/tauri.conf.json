@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "QueryBeacon",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "identifier": "com.querybeacon.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -13,9 +13,9 @@
     "windows": [
       {
         "label": "beacon-edge",
-        "title": "QueryBeacon Edge",
+        "title": "Mibo Note Edge",
         "url": "index.html?window=edge",
-        "width": 220,
+        "width": 292,
         "height": 136,
         "decorations": false,
         "transparent": true,
@@ -28,7 +28,7 @@
       },
       {
         "label": "beacon-capture",
-        "title": "QueryBeacon Capture",
+        "title": "Mibo Note Capture",
         "url": "index.html?window=capture",
         "width": 524,
         "height": 162,

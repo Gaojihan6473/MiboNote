@@ -1,12 +1,14 @@
-# 认知信标 QueryBeacon
+# Mibo Note · 认知信标
+
+**Mibo Note**（简称 Mibo，中文名「认知信标」，原名 QueryBeacon）使用[「嵌合」标志](docs/mibo-note/README.md)。
 
 在 Windows 上开会、写代码或阅读时，把一闪而过的念头连同选中的文字或屏幕现场留下。先继续手头的工作，方便时再回看、判断和整理。
 
 ## 下载与安装
 
-支持 Windows 10（19041 或更新版本）和 Windows 11 的 x64 电脑。从发布页的 **Assets** 下载 `QueryBeacon_0.2.6_x64-setup.exe` 并运行。首次安装时，如果电脑缺少 WebView2，安装程序会尝试联网下载。[下载 v0.2.6 Windows 试用版](https://github.com/Gaojihan6473/QueryBeacon/releases/tag/v0.2.6)
+支持 Windows 10（19041 或更新版本）和 Windows 11 的 x64 电脑。从发布页的 **Assets** 下载 `QueryBeacon_0.2.7_x64-setup.exe` 并运行（为保证老版本无缝覆盖升级与数据兼容，安装包、可执行文件及本地数据目录沿用 `QueryBeacon` 标识）。首次安装时，如果电脑缺少 WebView2，安装程序会尝试联网下载。[下载 v0.2.7 Windows 试用版](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.7)
 
-带中文字幕和旁白的演示视频可在首轮试用版的 **Assets** 中找到。[查看 v0.1.0 演示视频](https://github.com/Gaojihan6473/QueryBeacon/releases/tag/v0.1.0)
+带中文字幕和旁白的演示视频可在首轮试用版的 **Assets** 中找到。[查看 v0.1.0 演示视频](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.1.0)
 
 ## 记录第一条疑问
 
@@ -21,6 +23,10 @@
 - 在 **设置 → 笔记导出** 查看或更改 Markdown 导出目录。
 - 记录保存在本机，API Key 由 Windows 凭据管理器保管。AI 根据你的原话、保留的选区和你主动补充的说明整理记录。应用名、窗口标题和来源链接用于本地回看。
 
+## 项目进展
+
+[查看版本路线、当前迭代与验证进度](ROADMAP.md)
+
 ## 反馈
 
-如果安装或使用遇到问题，请附上 Windows 版本、QueryBeacon 版本和复现步骤。若要反馈上下文抓取问题，可用公开文字另做一条示例。
+如果安装或使用遇到问题，请附上 Windows 版本、Mibo Note 版本和复现步骤。若要反馈上下文抓取问题，可用公开文字另做一条示例。

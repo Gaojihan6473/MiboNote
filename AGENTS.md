@@ -1,10 +1,10 @@
-# 认知信标（QueryBeacon）项目开发与协作规范
+# 认知信标（Mibo Note）项目开发与协作规范
 
-## 1. 核心基准与双向同步（Single Source of Truth）
-- **功能与体验基准：** `querybeacon_prd.md`（产品理念、用户旅程、交互与键位、功能模块、验收指标）
-- **技术与架构基准：** `querybeacon_trd.md`（Tauri v2 / Rust 架构、三级上下文采集、SQLite Schema、状态机、分期路线）
-- **开发前强制对齐：** 实现任何功能、交互、数据模型或系统能力前，先查阅上述两份文档对应章节及当前版本阶段（`v0.1` / `v0.2` / `v0.3`）；若实现受阻需调整方案，须先说明权衡再修改。
-- **双向同步（DoD）：** 任何代码提交或功能变更必须同步维护文档——功能/键位/指标变更同步改 `querybeacon_prd.md`；技术选型/Schema/状态机/采集或 AI 策略/目录/阶段变更同步改 `querybeacon_trd.md`。
+## 1. 文档分工与同步
+- **版本与进度唯一基准：** [ROADMAP.md](ROADMAP.md) 管理版本划分、当前迭代、任务、验证、发布状态及重大取舍。范围或进度变化时同步更新日期和对应项，区分已有代码、验收通过、实际发布与自用观察，完成项附可核对依据。
+- **产品与技术基准：** [产品哲学](mibo_philosophy.md) 管理核心理念，[PRD](mibo_prd.md) 管理用户旅程、交互、键位与验收指标，[TRD](mibo_trd.md) 管理架构、Schema、状态机、采集与 AI 策略、目录及发布流程。
+- **开发前强制对齐：** 先查 ROADMAP 的当前迭代及 PRD、TRD 对应章节。若实现受阻需调整方案，先说明权衡再修改。
+- **同步交付：** 代码提交或功能变更须同步维护受影响的基准文档。PRD、TRD 链接 ROADMAP，不另列版本进度表。发布时同步 README 下载入口，详细发布记录见 GitHub Releases。
 
 ## 2. 开发与质量门禁命令（Commands First）
 > 统一使用 `pnpm` 管理前端依赖，禁止混用 `npm` 或 `yarn`；修改哪一侧代码，必须跑通对应侧全部门禁命令。
@@ -21,13 +21,13 @@
   - **交付前真机冒烟门禁：** 涉及窗口生命周期、IPC 或核心 UI 改动时，`pnpm build:desktop` 后必须运行 `pnpm test:smoke`（隔离数据目录启动真实 Release 并经 WebView2 CDP 断言无死锁、无白屏、零 Console/JS 异常），全部通过后方可交付。
   - **记录详情回归**适用于改动记录切换、正文或批注编辑时。用[现有冒烟用例](scripts/smoke-desktop.mjs)覆盖「待批阅」和「全部记录」从左侧连续点选的路径，检查右侧恰好有一份正文和一份批注，内容均属于选中记录。覆盖点回以及编辑后立即切走，确认草稿写回原记录。断言失败时保留原操作路径，沿该路径定位。
   - 更新图标时，所有多分辨率 ICO 帧须统一由 ≥768px 完整母版导出并逐帧反解视觉验收，更新桌面快捷方式时须使用新版本 `.ico` 路径以绕过 Windows 图标缓存。
-- **同步到 GitHub 时交付当前版本。** 优先用 GitHub CLI（`gh`），核对远端目标分支包含本次交付提交。应用代码或发布配置有变更时，从本次提交重新构建并发布对应版本的 Windows 安装包。上传前校验包内 EXE 版本及 SHA-256 并跑真机冒烟。发布后验证公开下载的 SHA-256 和首页入口。只有文档改动时同步源码即可。打包与验证命令见 [TRD](querybeacon_trd.md) 的「Windows 预发布交付」。
+- **同步到 GitHub 时交付当前版本。** 优先用 GitHub CLI（`gh`），核对远端目标分支包含本次交付提交。应用代码或发布配置有变更时，从本次提交重新构建并发布对应版本的 Windows 安装包。上传前校验包内 EXE 版本及 SHA-256 并跑真机冒烟。发布后验证公开下载的 SHA-256 和首页入口。只有文档改动时同步源码即可。打包与验证命令见 [TRD](mibo_trd.md) 的「Windows 预发布交付」。
 
 ## 3. 三级权限边界（Always / Ask First / Never）
 - **Always（必须做）：**
-  - 改动完成后运行对应侧质量门禁命令；自动运行 `pnpm build:desktop` 同步更新桌面快捷方式对应的 Release 可执行文件；变更 `#[tauri::command]` 时同步更新前端 TypeScript 类型契约；同步维护 PRD/TRD。
+  - 改动完成后运行对应侧质量门禁命令；自动运行 `pnpm build:desktop` 同步更新桌面快捷方式对应的 Release 可执行文件；变更 `#[tauri::command]` 时同步更新前端 TypeScript 类型契约；按第 1 节同步文档。
 - **Ask First（先确认再做）：**
-  - 新增 Cargo 或 npm 外部依赖；变更 SQLite 表结构（Schema）；调整 `src-tauri/capabilities/` 权限或 CSP；提前实现非当前版本阶段（`v0.1` / `v0.2` / `v0.3`）的功能。
+  - 新增 Cargo 或 npm 外部依赖；变更 SQLite 表结构（Schema）；调整 `src-tauri/capabilities/` 权限或 CSP；提前实现非 [ROADMAP](ROADMAP.md) 当前迭代的功能。
 - **Never（严禁）：**
   - 前端出现 `any` 类型；Rust 非测试代码中滥用 `.unwrap()` / `.expect()` 导致静默崩溃；
   - 将 API Key、Authorization Header 或用户屏幕上下文正文写入日志；通过删除或跳过测试让构建通过。

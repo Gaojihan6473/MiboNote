@@ -185,6 +185,9 @@ export const ipc = {
   saveBeaconTags: (beaconId: number, tags: string[]): Promise<string[]> =>
     invoke<string[]>("save_beacon_tags", { beaconId, tags }),
 
+  setBeaconStarred: (beaconId: number, starred: boolean): Promise<number | null> =>
+    invoke<number | null>("set_beacon_starred", { beaconId, starred }),
+
   reanalyzeBeaconWithHint: (beaconId: number, hint: string): Promise<void> =>
     invoke<void>("reanalyze_beacon_with_hint", { beaconId, hint }),
 
@@ -285,6 +288,9 @@ export const ipc = {
   splashReady: (): Promise<void> => invoke<void>("splash_ready"),
 
   finishSplash: (): Promise<void> => invoke<void>("finish_splash"),
+
+  setEdgeHintVisible: (visible: boolean): Promise<void> =>
+    invoke<void>("set_edge_hint_visible", { visible }),
 
   edgeDockPrepared: (): Promise<boolean> => invoke<boolean>("edge_dock_prepared"),
 

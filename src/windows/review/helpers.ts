@@ -553,9 +553,15 @@ export interface SearchableRecordLike {
   contextText?: string | null;
   restoredQuestion?: string | null;
   hookSentence?: string | null;
+  imagePath?: string | null;
   sourceTitle: string;
   sourceApp: string;
   topicTags: readonly string[];
+}
+
+export interface SearchHighlightSegment {
+  text: string;
+  highlighted: boolean;
 }
 
 export interface CrossSpaceSearchTransfer {
@@ -592,31 +598,268 @@ export function tokenizeSearchQuery(query: string): string[] {
   return tokens;
 }
 
+function isAsciiLetter(ch: string | undefined): boolean {
+  if (!ch) return false;
+  const code = ch.charCodeAt(0);
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function isAsciiLower(ch: string | undefined): boolean {
+  if (!ch) return false;
+  const code = ch.charCodeAt(0);
+  return code >= 97 && code <= 122;
+}
+
+function isAsciiUpper(ch: string | undefined): boolean {
+  if (!ch) return false;
+  const code = ch.charCodeAt(0);
+  return code >= 65 && code <= 90;
+}
+
+function isAsciiAlnum(ch: string | undefined): boolean {
+  if (!ch) return false;
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122)
+  );
+}
+
+const PURE_ASCII_LETTERS_RE = /^[a-z]+$/i;
+const PURE_ASCII_ALNUM_RE = /^[a-z0-9]+$/i;
+
+/**
+ * 词边界感知的搜索词定位（匹配、截窗、高亮三处共用同一原语）：
+ * - 1~2 位纯 ASCII 字母/数字短词（如 AI / UI / v2）：要求左右词边界或驼峰边界（允许 OpenAI / 重型AI系统 / AI2026，过滤 detail / main / email）
+ * - ≥3 位纯 ASCII 字母/数字词（如 query / beacon / mcp）：要求左侧词边界或驼峰边界，允许前缀匹配
+ * - 中文及含非 ASCII 符号的词：任意位置大小写不敏感子串匹配
+ */
+function findTokenRangesInText(
+  text: string,
+  token: string,
+): Array<[number, number]> {
+  if (!text || !token) return [];
+  const lowerText = text.toLowerCase();
+  const lowerToken = token.toLowerCase();
+  const len = lowerToken.length;
+  const isAlnumToken = PURE_ASCII_ALNUM_RE.test(token);
+  const isLettersOnly = PURE_ASCII_LETTERS_RE.test(token);
+  const needLeftBoundary = isAlnumToken;
+  const needRightBoundary = isAlnumToken && len <= 2;
+
+  const ranges: Array<[number, number]> = [];
+  let cursor = 0;
+  while (cursor <= lowerText.length - len) {
+    const idx = lowerText.indexOf(lowerToken, cursor);
+    if (idx === -1) break;
+    const end = idx + len;
+    const prev = idx > 0 ? text[idx - 1] : undefined;
+    const next = end < text.length ? text[end] : undefined;
+
+    let leftOk = true;
+    if (needLeftBoundary) {
+      const prevBlocks = isLettersOnly ? isAsciiLetter(prev) : isAsciiAlnum(prev);
+      const camelLeft = isAsciiLower(prev) && isAsciiUpper(text[idx]);
+      leftOk = !prevBlocks || camelLeft;
+    }
+
+    let rightOk = true;
+    if (needRightBoundary) {
+      const nextBlocks = isLettersOnly ? isAsciiLetter(next) : isAsciiAlnum(next);
+      const camelRight = isAsciiLower(text[end - 1]) && isAsciiUpper(next);
+      rightOk = !nextBlocks || camelRight;
+    }
+
+    if (leftOk && rightOk) {
+      ranges.push([idx, end]);
+    }
+    cursor = idx + 1;
+  }
+  return ranges;
+}
+
+export function hasSearchTokenMatch(text: string | null | undefined, token: string): boolean {
+  if (!text || !token) return false;
+  return findTokenRangesInText(text, token).length > 0;
+}
+
+export function hasAnySearchTokenMatch(
+  text: string | null | undefined,
+  tokens: readonly string[],
+): boolean {
+  if (!text || tokens.length === 0) return false;
+  return tokens.some((token) => findTokenRangesInText(text, token).length > 0);
+}
+
+/** 将文本切分为普通/高亮片段，重叠命中自动合并 */
+export function splitTextBySearchTokens(
+  text: string,
+  tokens: readonly string[],
+): SearchHighlightSegment[] {
+  if (!text || tokens.length === 0) {
+    return text ? [{ text, highlighted: false }] : [];
+  }
+  const rawRanges: Array<[number, number]> = [];
+  for (const token of tokens) {
+    for (const range of findTokenRangesInText(text, token)) {
+      rawRanges.push(range);
+    }
+  }
+  if (rawRanges.length === 0) {
+    return [{ text, highlighted: false }];
+  }
+  rawRanges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged: Array<[number, number]> = [];
+  for (const [start, end] of rawRanges) {
+    const last = merged[merged.length - 1];
+    if (last && start <= last[1]) {
+      if (end > last[1]) last[1] = end;
+    } else {
+      merged.push([start, end]);
+    }
+  }
+  const segments: SearchHighlightSegment[] = [];
+  let pos = 0;
+  for (const [start, end] of merged) {
+    if (start > pos) {
+      segments.push({ text: text.slice(pos, start), highlighted: false });
+    }
+    segments.push({ text: text.slice(start, end), highlighted: true });
+    pos = end;
+  }
+  if (pos < text.length) {
+    segments.push({ text: text.slice(pos), highlighted: false });
+  }
+  return segments;
+}
+
+/**
+ * 在长文本（选区上下文或个人批注）中定位最早命中词并截取窗口：
+ * - 若命中本来就在第一行内（前 18 字内），保持从头展示不强加省略号
+ * - 若命中较靠后，以命中词为中心向前留 14 字、向后留 88 字截窗，确保 2 行截断内稳稳看见高亮
+ */
+export function findTextSnippet(
+  rawText: string | null | undefined,
+  tokens: readonly string[],
+): string | null {
+  const cleaned = rawText?.replace(/\s+/g, " ").trim();
+  if (!cleaned || tokens.length === 0) return null;
+  let earliest = -1;
+  for (const token of tokens) {
+    const ranges = findTokenRangesInText(cleaned, token);
+    if (ranges.length > 0 && (earliest === -1 || ranges[0][0] < earliest)) {
+      earliest = ranges[0][0];
+    }
+  }
+  if (earliest === -1) return null;
+  if (earliest <= 18) return cleaned;
+  const start = Math.max(0, earliest - 14);
+  const end = Math.min(cleaned.length, earliest + 88);
+  return `${start > 0 ? "…" : ""}${cleaned.slice(start, end)}${end < cleaned.length ? "…" : ""}`;
+}
+
+interface SearchRecordFields {
+  primaryTitle: string;
+  contextText: string;
+  notePreview: string;
+  tagsText: string;
+  sourceText: string;
+  combined: string;
+}
+
+function extractSearchRecordFields(rec: SearchableRecordLike): SearchRecordFields {
+  const primaryTitle = getPrimaryQuestionTitle(
+    rec.rawInput,
+    rec.restoredQuestion,
+    rec.contextText,
+    Boolean(rec.imagePath),
+  );
+  const contextText = rec.contextText?.replace(/\s+/g, " ").trim() ?? "";
+  const notePreview = formatNoteCardPreview(rec.userNote);
+  const tagsText = rec.topicTags.join(" ");
+  const sourceFull = formatSourceAttribution(rec.sourceTitle, rec.sourceApp).full;
+  const sourceText = [sourceFull, rec.sourceTitle, rec.sourceApp].filter(Boolean).join(" ");
+  // 仅检索卡片可见/可解释字段，避免隐藏的 AI 衍生文案造成无法归因的幽灵命中
+  const combined = [primaryTitle, contextText, notePreview, tagsText, sourceText].join("\n");
+  return {
+    primaryTitle,
+    contextText,
+    notePreview,
+    tagsText,
+    sourceText,
+    combined,
+  };
+}
+
+/** 计算单条记录在搜索条件下的相关性分档（null 表示不命中；数字越小相关性越强） */
+export function scoreSearchMatch(
+  rec: SearchableRecordLike,
+  query: string,
+  selectedTags: readonly string[],
+): number | null {
+  const requiredTags = selectedTags.map((t) => t.trim().toLowerCase()).filter(Boolean);
+  if (requiredTags.length > 0) {
+    const recordTagsLower = new Set(rec.topicTags.map((t) => t.trim().toLowerCase()));
+    if (!requiredTags.every((t) => recordTagsLower.has(t))) return null;
+  }
+  const tokens = tokenizeSearchQuery(query);
+  if (tokens.length === 0) return 3;
+
+  const fields = extractSearchRecordFields(rec);
+  if (!tokens.every((token) => hasSearchTokenMatch(fields.combined, token))) {
+    return null;
+  }
+
+  let titleHits = 0;
+  let bodyHits = 0;
+  let tagHits = 0;
+  for (const token of tokens) {
+    if (hasSearchTokenMatch(fields.primaryTitle, token)) {
+      titleHits += 1;
+    }
+    if (
+      hasSearchTokenMatch(fields.notePreview, token) ||
+      hasSearchTokenMatch(fields.contextText, token)
+    ) {
+      bodyHits += 1;
+    }
+    if (hasSearchTokenMatch(fields.tagsText, token)) {
+      tagHits += 1;
+    }
+  }
+
+  if (titleHits === tokens.length) return 0;
+  if (titleHits > 0) return 1;
+  if (bodyHits > 0) return 2;
+  if (tagHits > 0) return 3;
+  return 4;
+}
+
 export function matchesSearchFilter(
   rec: SearchableRecordLike,
   query: string,
   selectedTags: readonly string[],
 ): boolean {
-  const requiredTags = selectedTags.map((t) => t.trim().toLowerCase()).filter(Boolean);
-  if (requiredTags.length > 0) {
-    const recordTagsLower = new Set(rec.topicTags.map((t) => t.trim().toLowerCase()));
-    if (!requiredTags.every((t) => recordTagsLower.has(t))) return false;
+  return scoreSearchMatch(rec, query, selectedTags) !== null;
+}
+
+/** 过滤并按相关性静默分层排序（同档保持原有时间倒序） */
+export function filterAndRankSearchRecords<T extends SearchableRecordLike>(
+  records: readonly T[],
+  query: string,
+  selectedTags: readonly string[],
+): T[] {
+  const ranked: Array<{ rec: T; rank: number; index: number }> = [];
+  for (let i = 0; i < records.length; i += 1) {
+    const rec = records[i];
+    const rank = scoreSearchMatch(rec, query, selectedTags);
+    if (rank !== null) {
+      ranked.push({ rec, rank, index: i });
+    }
   }
-  const tokens = tokenizeSearchQuery(query);
-  if (tokens.length === 0) return true;
-  const haystack = [
-    rec.rawInput,
-    rec.userNote ?? "",
-    rec.contextText ?? "",
-    rec.restoredQuestion ?? "",
-    rec.hookSentence ?? "",
-    rec.sourceTitle,
-    rec.sourceApp,
-    rec.topicTags.join(" "),
-  ]
-    .join(" ")
-    .toLowerCase();
-  return tokens.every((token) => haystack.includes(token.toLowerCase()));
+  ranked.sort((a, b) => a.rank - b.rank || a.index - b.index);
+  return ranked.map((item) => item.rec);
 }
 
 /** 抽屉卡片悬停一键复制：原文 + 选区（不含整篇 Markdown 模板，适合随手粘贴复用） */

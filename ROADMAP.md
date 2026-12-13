@@ -1,6 +1,6 @@
 # Mibo Note 版本路线与进度
 
-> **2026-12-13 更新** · 最新公开预发布版 [v0.2.6](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.6) · 当前开发 **v0.2.7** · 下一目标 **v0.2.8**
+> **2026-12-13 更新** · 最新公开预发布版 [v0.2.7](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.7) · 当前观察 **v0.2.7** · 下一目标 **v0.2.8**
 
 当前优先验收桌面交互，观察草稿沉降后能否可靠找回。版本计划、任务进度和发布状态统一在这里维护。需求见 [PRD](mibo_prd.md)，实现约束见 [TRD](mibo_trd.md)，取舍原则见 [产品哲学](mibo_philosophy.md)。
 
@@ -44,7 +44,7 @@
 - [x] 前端类型检查与 Rust 格式、静态检查、单元测试通过（`pnpm tsc --noEmit`、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test` 50 通过 / 1 项讯飞实连忽略）
 - [x] 更新桌面 Release（`0.2.7`，SHA-256 `529703190C09A12E0E0CA5A15E949072C1C087491DBF972E993330210EF55709`），真机冒烟覆盖连续切换、点回、草稿归属及工作台交互
 - [x] 构建 Windows 安装包 `QueryBeacon_0.2.7_x64-setup.exe`（SHA-256 `C65A635E6423BFB2AA80E1E9FEEA6658744640D0E97F9BA3F68D9BAB934FC292`），核验包内 EXE 版本 `0.2.7`（SHA-256 `466634774E8A7F03755A7DA0AA80940561900D19EC1D271266E219FA02FDCB9C`，与 Release 仅差 3 字节 NSIS 打包标记）并通过真机冒烟
-- [ ] 核对远端提交、公开发布页、下载文件哈希和首页入口，补记发布链接
+- [x] 核对远端提交 `5a80941`、公开发布页 [v0.2.7](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.7)、匿名下载 SHA-256（`c65a635e6423bfb2aa80e1e9feea6658744640d0e97f9ba3f68d9bab934fc292`）与 [README](README.md) 下载入口，仓库已更名为 `Gaojihan6473/MiboNote`
 
 **产品观察** · 按 [PRD §4.2](mibo_prd.md#desktop-validation) 单独跟踪。起始日期与样本待记录，公开发布不代表观察完成。
 
@@ -100,6 +100,7 @@
 
 | 版本 | 主要交付 |
 | :--- | :--- |
+| [v0.2.7](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.7) | Mibo Note 品牌与启动动效、工作台检索/阅读与首次提示 |
 | [v0.2.6](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.6) | 抽屉与标签优化 |
 | [v0.2.5](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.5) | 抽屉工作台 |
 | [更早版本](https://github.com/Gaojihan6473/MiboNote/releases) | 瞬时捕获、异步整理与桌面预览迭代 |

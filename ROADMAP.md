@@ -31,10 +31,10 @@
 
 **交付验收** · 按 [开发门禁](AGENTS.md) 和 [TRD 第 5 节](mibo_trd.md) 核对同一交付提交。
 
-- [ ] 前端类型检查与 Rust 格式、静态检查、单元测试通过
-- [ ] 更新桌面 Release（`mibo-note.exe` `0.2.8`）与桌面快捷方式
-- [ ] 构建 Windows 安装包 `Mibo Note_0.2.8_x64-setup.exe`，核验包内 EXE 版本、SHA-256 并通过完整真机冒烟
-- [ ] 核对远端提交、公开发布页 [v0.2.8](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.8)、匿名下载 SHA-256 与 [README](README.md) 下载入口
+- [x] 前端类型检查与 Rust 格式、静态检查、单元测试通过（`pnpm tsc --noEmit`、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test` 52 通过 / 1 项讯飞实连忽略，含旧库 WAL 合并迁移单测）
+- [x] 更新桌面 Release（`mibo-note.exe` `0.2.8`，SHA-256 `4760AA51800F6D37FD21A91FAAFB66120CDC17D07C31A4FD874F3D59082571BA`）与桌面快捷方式
+- [x] 构建 Windows 安装包 `Mibo.Note_0.2.8_x64-setup.exe`（本地产物 `Mibo Note_0.2.8_x64-setup.exe`，SHA-256 `15A1C4CB6034364018D8017CCA1ECCC24C25F6B875BE0103D4534D9EA3C6F6C2`），核验包内 `mibo-note.exe` 版本 `0.2.8` / 产品名 `Mibo Note`（SHA-256 `12116E2BEC4E9E63CA7C3B3A46E8682707A64F9205BBB6CF53BCF5258A41259F`，与 Release 仅差 3 字节 NSIS 打包标记）并通过完整真机冒烟
+- [x] 核对远端提交 `4f24dca`、公开发布页 [v0.2.8](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.8)、匿名下载 SHA-256（`15a1c4cb6034364018d8017cca1eccc24c25f6b875be0103d4534d9ea3c6f6c2`）与 [README](README.md) 下载入口
 
 **产品观察** · 按 [PRD §4.2](mibo_prd.md#desktop-validation) 单独跟踪。起始日期与样本待记录，公开发布不代表观察完成。
 
@@ -90,7 +90,7 @@
 
 | 版本 | 主要交付 |
 | :--- | :--- |
-| [v0.2.8](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.8) | 捕获窗呼出提速、系统托盘修复、右缘耳片动效、开场字标与文案精修 |
+| [v0.2.8](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.8) | 全面切换 Mibo Note 包名/标识与老数据自动迁移、捕获窗呼出提速、托盘修复、耳片动效与字标文案精修 |
 | [v0.2.7](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.7) | Mibo Note 品牌与启动动效、工作台检索/阅读与首次提示 |
 | [v0.2.6](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.6) | 抽屉与标签优化 |
 | [v0.2.5](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.5) | 抽屉工作台 |

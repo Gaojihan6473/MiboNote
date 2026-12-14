@@ -441,7 +441,7 @@ export function DrawerDetailModal({
           right={
             <ActionIconButton
               label="扔进废纸篓"
-              tooltip="扔进废纸篓（30 天内随时可捡回）"
+              tooltip="扔进废纸篓（30 天内随时可恢复）"
               tone="danger"
               disabled={busy}
               onClick={() =>

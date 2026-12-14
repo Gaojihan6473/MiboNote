@@ -17,7 +17,7 @@ use crate::storage::sqlite::Database;
 use crate::storage::{attachments, credentials};
 use crate::voice::{xfyun, VoiceSessionManager};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{
     window::Color, AppHandle, Emitter, Manager, State, Theme, WebviewUrl, WebviewWindowBuilder,
@@ -47,13 +47,14 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub queue_notify: Arc<Notify>,
     pub current_capture: Mutex<CaptureSessionContext>,
+    pub capture_generation: AtomicU64,
     pub capture_screenshot: Mutex<CaptureScreenshotState>,
     pub drag_state: Mutex<WindowDragState>,
     pub voice: VoiceSessionManager,
 }
 
 pub(crate) fn sync_screenshot_meta(ctx: &mut CaptureSessionContext, shot: &CaptureScreenshotState) {
-    ctx.has_staged_screenshot = shot.staged_window.is_some();
+    ctx.has_staged_screenshot = shot.has_staged();
     if let Some(ref img) = shot.attached {
         ctx.has_attached_image = true;
         ctx.attached_image_cropped = shot.is_cropped;
@@ -124,6 +125,7 @@ pub fn get_capture_context(state: State<'_, AppState>) -> Result<CaptureSessionC
 
 #[tauri::command]
 pub fn strip_capture_context(state: State<'_, AppState>) -> Result<CaptureSessionContext, String> {
+    state.capture_generation.fetch_add(1, Ordering::AcqRel);
     let mut guard = state
         .current_capture
         .lock()
@@ -336,6 +338,7 @@ pub fn submit_beacon(
         return Err(err.to_string());
     }
 
+    state.capture_generation.fetch_add(1, Ordering::AcqRel);
     if let Ok(mut shot) = state.capture_screenshot.lock() {
         shot.clear_all();
     }
@@ -406,6 +409,7 @@ pub fn escape_to_ai(
         saved_image_path.as_deref(),
         "escalated",
     );
+    state.capture_generation.fetch_add(1, Ordering::AcqRel);
     if let Ok(mut shot) = state.capture_screenshot.lock() {
         shot.clear_all();
     }
@@ -419,6 +423,7 @@ pub fn escape_to_ai(
 
 #[tauri::command]
 pub fn cancel_capture(app: AppHandle, state: State<'_, AppState>) {
+    state.capture_generation.fetch_add(1, Ordering::AcqRel);
     state.voice.abort_session();
     if let Ok(mut shot) = state.capture_screenshot.lock() {
         shot.clear_all();
@@ -434,10 +439,11 @@ pub fn finish_capture_hide(
     restore_focus: Option<bool>,
     keep_image_draft: Option<bool>,
 ) {
+    state.capture_generation.fetch_add(1, Ordering::AcqRel);
     state.voice.abort_session();
     if let Ok(mut shot) = state.capture_screenshot.lock() {
         if keep_image_draft.unwrap_or(false) {
-            shot.staged_window = None;
+            shot.clear_staged();
         } else {
             shot.clear_all();
         }

@@ -632,7 +632,7 @@ function TrashDetailModal({
               className="qb-transition -ml-2 inline-flex h-[30px] cursor-pointer items-center rounded-[7px] border-0 bg-transparent px-2 text-[12px] font-medium hover:bg-[var(--status-failed-bg)]"
               style={{ color: "var(--accent-challenge)" }}
             >
-              彻底清除
+              永久删除
             </button>
           }
           right={
@@ -643,7 +643,7 @@ function TrashDetailModal({
               className="qb-btn-primary inline-flex h-[32px] cursor-pointer items-center justify-center gap-1.5 rounded-[8px] px-3.5 text-[12px] font-medium"
             >
               <RotateCcw size={13} />
-              <span>捡回草稿</span>
+              <span>恢复到草稿</span>
             </button>
           }
         />
@@ -705,7 +705,7 @@ export function RecordsTabView({
   const [activeBucket, setActiveBucket] = useState<DrawerBucket>("draft");
   // 当前视角星标筛选开关（切桶或本视图星标归零时自动复位）
   const [starOnly, setStarOnly] = useState(false);
-  // 搜索态二次聚焦：null = 全部命中，"draft" / "unfiled" / number = 仅该区命中
+  // 搜索态二次聚焦：null = 全部结果，"draft" / "unfiled" / number = 仅该区命中
   const [searchFocusBucket, setSearchFocusBucket] = useState<DrawerBucket | null>(null);
   // 居中详情浮笺当前记录 id
   const [detailRecordId, setDetailRecordId] = useState<number | null>(null);
@@ -1258,7 +1258,7 @@ export function RecordsTabView({
           <Inbox size={20} />
         </div>
         <h3 className="m-0 text-[16px] font-semibold" style={{ color: "var(--text-primary)" }}>
-          {isCompletelyEmpty ? "暂无记录" : "草稿还是空的"}
+          {isCompletelyEmpty ? "记下第一个想法" : "草稿还是空的"}
         </h3>
         <p
           className="mt-2 mb-5 max-w-[380px] text-[13px] leading-[1.6]"
@@ -1411,7 +1411,7 @@ export function RecordsTabView({
                 className="shrink-0 text-[11px] leading-[18px]"
                 style={{ color: "var(--text-faint)" }}
               >
-                30 天后静默清除 · 悬停一键捡回
+                30 天后静默清除 · 悬停一键恢复
               </span>
             </div>
 
@@ -1436,7 +1436,7 @@ export function RecordsTabView({
                 >
                   {effectiveTrashQuery
                     ? "换个关键词试试，或清空搜索条件。"
-                    : "移入的记录保留 30 天，到期后静默清除，期间随时可捡回。"}
+                    : "移入的记录保留 30 天，到期后静默清除，期间随时可恢复。"}
                 </p>
               </div>
             ) : (
@@ -1655,8 +1655,8 @@ export function RecordsTabView({
                             type="button"
                             disabled={busy}
                             data-trash-restore-btn={rec.id}
-                            aria-label="捡回草稿"
-                            title="捡回草稿"
+                            aria-label="恢复到草稿"
+                            title="恢复到草稿"
                             onClick={() =>
                               void runTrashAction(rec.id, () => onRestoreFromTrash(rec.id))
                             }
@@ -1667,14 +1667,14 @@ export function RecordsTabView({
                             }}
                           >
                             <RotateCcw size={11} />
-                            <span>捡回</span>
+                            <span>恢复</span>
                           </button>
                           <button
                             type="button"
                             disabled={busy}
                             data-trash-purge-btn={rec.id}
-                            aria-label="彻底清除"
-                            title="彻底清除"
+                            aria-label="永久删除"
+                            title="永久删除"
                             onClick={() =>
                               void runTrashAction(rec.id, () => onPermanentlyDelete(rec.id))
                             }
@@ -1977,12 +1977,12 @@ export function RecordsTabView({
                     style={{ color: "var(--text-primary)" }}
                   >
                     {searchFocusBucket === "draft"
-                      ? "草稿内命中"
+                      ? "草稿中的结果"
                       : searchFocusBucket === "unfiled"
-                        ? "未分组内命中"
+                        ? "未分组中的结果"
                         : focusedSearchGroup
-                          ? `「${focusedSearchGroup.name}」内命中`
-                          : "全部命中"}
+                          ? `「${focusedSearchGroup.name}」中的结果`
+                          : "全部结果"}
                   </span>
                   <span
                     className="qb-mono text-[12px] leading-[18px]"
@@ -2000,7 +2000,7 @@ export function RecordsTabView({
                         color: "var(--text-secondary)",
                       }}
                     >
-                      看全部命中（{allSearchMatches.length}）
+                      查看全部结果（{allSearchMatches.length}）
                     </button>
                   )}
                 </>
@@ -2228,7 +2228,7 @@ export function RecordsTabView({
                       : rec.status === "failed"
                         ? "整理失败"
                         : recBucket === "unfiled" && rec.status === "expired"
-                          ? "自然沉降"
+                          ? "自动移入"
                           : null;
 
                   return (

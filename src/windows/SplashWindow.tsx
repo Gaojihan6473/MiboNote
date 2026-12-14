@@ -22,6 +22,7 @@ function createPainter(root: HTMLDivElement) {
   const ribbon = mark.querySelector("g")!;
   const sheen = mark.querySelector("linearGradient")!;
   const word = root.querySelector<SVGElement>(".qb-splash-wordmark")!;
+  const glyphs = Array.from(word.querySelectorAll("path"));
   const halo = root.querySelector<HTMLElement>(".qb-splash-halo")!;
   const anchor = readAnchorYRatio();
   const mid = innerHeight / 2 - 20;
@@ -30,6 +31,7 @@ function createPainter(root: HTMLDivElement) {
     const phase = (start: number, duration: number) => Math.max(0, Math.min(1, (ms - start) / duration));
     const enter = out(phase(0, 392));
     const shrink = smooth(phase(1446, 618));
+    const lift = 1 - shrink;
     const t = phase(1460, 656);
     const u = t * t * (6 - 8 * t + 3 * t * t);
     const dock = smooth(phase(2116, 184));
@@ -46,7 +48,7 @@ function createPainter(root: HTMLDivElement) {
       transform: enter === 1 ? "none" : "scale(" + (.94 + .06 * enter) + ")",
       borderRadius: [px(radius), right, right, px(radius)].join(" "),
       borderRightWidth: dock > 0 ? "0" : "1px",
-      boxShadow: "0 17px 36px -9px rgba(25,20,13," + .22 * (1 - shrink) + "), var(--shadow-dock)",
+      boxShadow: `0 ${10 * lift}px ${24 * lift}px ${-5 * lift}px rgba(25,20,13,${.18 * lift}), var(--shadow-dock)`,
     });
     const size = px(128 * .787 * (1 - shrink) + 30 * shrink);
     // Reuse the edge inset at rest, including fractional-DPI border rounding.
@@ -66,10 +68,16 @@ function createPainter(root: HTMLDivElement) {
     ribbon.style.opacity = String(phase(410, 125));
     sheen.setAttribute("gradientTransform", "translate(0 " + (64 - 63 * phase(755, 407)) + ")");
 
-    const intro = out(phase(522, 362));
-    const fade = smooth(phase(1230, 220));
-    word.style.opacity = String(intro * (1 - fade));
-    word.style.top = px(mid + 64 + 17 + 6 * (1 - intro) - 3 * fade);
+    const settle = out(phase(485, 390));
+    const fade = smooth(phase(1160, 185));
+    word.style.opacity = String(smooth(phase(485, 220)) * (1 - fade));
+    word.style.top = px(mid + 64 + 14 + 4 * (1 - settle) - 2 * fade);
+    // Track from the centre in SVG units. Keep the outlines at their original weight.
+    const tracking = 2.75 * (540 / 121) * (1 - settle);
+    glyphs.forEach((glyph, i) => {
+      const x = letters[i][0] + (i - (glyphs.length - 1) / 2) * tracking;
+      glyph.setAttribute("transform", `translate(${x})`);
+    });
     halo.style.opacity = String((.46 + .3 * Math.sin(Math.PI * phase(430, 750))) * enter * (1 - fade));
     root.dataset.elapsed = String(ms);
   };

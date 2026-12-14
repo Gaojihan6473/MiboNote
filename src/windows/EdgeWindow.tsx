@@ -20,11 +20,14 @@ export function EdgeWindow() {
   const [pointerNearDock, setPointerNearDock] = useState(false);
   const [panelHovered, setPanelHovered] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [pressed, setPressed] = useState(false);
+  const [sheenActive, setSheenActive] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
   const [docked, setDocked] = useState(false);
 
   const dockRef = useRef<HTMLButtonElement>(null);
+  const sheenTimerRef = useRef<number | undefined>(undefined);
   const pointerActiveRef = useRef(false);
   const didDragRef = useRef(false);
   const startYRef = useRef(0);
@@ -81,15 +84,20 @@ export function EdgeWindow() {
         if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
         dockRef.current?.getAnimations({ subtree: true }).forEach((animation) => {
           if (animation instanceof CSSAnimation &&
-              ["qbDockAbsorb", "miboDrop"].includes(animation.animationName)) {
+              ["qbDockAbsorb", "miboDrop", "miboRibbonSheen"].includes(animation.animationName)) {
             animation.currentTime = 0;
           }
         });
         setFlashing(true);
+        setSheenActive(true);
         window.clearTimeout(flashTimer);
+        window.clearTimeout(sheenTimerRef.current);
         flashTimer = window.setTimeout(() => {
           if (active) setFlashing(false);
         }, 620);
+        sheenTimerRef.current = window.setTimeout(() => {
+          if (active) setSheenActive(false);
+        }, 500);
       }),
       ipc.onEdgeHover((isHovered) => {
         if (active) {
@@ -116,6 +124,7 @@ export function EdgeWindow() {
     return () => {
       active = false;
       window.clearTimeout(flashTimer);
+      window.clearTimeout(sheenTimerRef.current);
       window.cancelAnimationFrame(dockFrame);
       void Promise.allSettled(unlistenPromises).then((results) => {
         results.forEach((result) => {
@@ -176,6 +185,7 @@ export function EdgeWindow() {
     pointerActiveRef.current = true;
     didDragRef.current = false;
     startYRef.current = e.clientY;
+    setPressed(true);
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
@@ -187,6 +197,7 @@ export function EdgeWindow() {
         return;
       }
       didDragRef.current = true;
+      setPressed(false);
       setDragging(true);
       setPanelHovered(false);
       void ipc.beginEdgeDrag();
@@ -206,6 +217,7 @@ export function EdgeWindow() {
   const finishTabPointer = (e: ReactPointerEvent<HTMLButtonElement>, cancelled: boolean) => {
     if (!pointerActiveRef.current) return;
     pointerActiveRef.current = false;
+    setPressed(false);
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
@@ -322,6 +334,9 @@ export function EdgeWindow() {
         aria-label="认知信标停靠小块（点击展开捕获窗，按住上下拖动）"
         data-docked={docked}
         data-expanded={hovered || dragging}
+        data-panel-hovered={isPanelHovered}
+        data-pressed={pressed && !dragging}
+        data-sheen={sheenActive}
         data-lit={isLit}
         data-paused={paused}
         onPointerDown={handleTabPointerDown}
@@ -365,7 +380,7 @@ export function EdgeWindow() {
           </span>
         </span>
 
-        <MiboMark className="qb-dock-mark pointer-events-none shrink-0" />
+        <MiboMark className="qb-dock-mark pointer-events-none shrink-0" sheen />
       </button>
     </div>
   );

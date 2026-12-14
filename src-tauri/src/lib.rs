@@ -11,14 +11,14 @@ mod voice;
 use crate::commands::{AppState, WindowDragState};
 use crate::engine::{queue, reveal_gate};
 use crate::models::{CaptureOpenedPayload, CaptureSessionContext, ContextSource, ReviewTab};
-use crate::os::context::screenshot::{self, CaptureScreenshotState, CapturedImage};
+use crate::os::context::screenshot::{self, CaptureScreenshotState, RawWindowFrame};
 use crate::os::edge_probe::{self, EdgeProbeEvent, CAPTURE_OPEN};
 use crate::os::focus;
 use crate::os::hotkey::{self, CAPTURE_PAUSED};
 use crate::os::window_chrome;
 use crate::storage::attachments;
 use crate::storage::sqlite::Database;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
 use tauri::menu::{Menu, MenuItem};
@@ -168,7 +168,7 @@ pub(crate) fn trigger_capture(app: &AppHandle, state: &AppState) {
     let request = CaptureRequest;
 
     if is_app_window_foreground(app, "beacon-review") {
-        show_capture(app, state, CaptureSessionContext::default(), None, start);
+        show_capture(app, state, CaptureSessionContext::default(), None, 0, start);
         return;
     }
 
@@ -197,23 +197,44 @@ pub(crate) fn trigger_capture(app: &AppHandle, state: &AppState) {
                 std::thread::sleep(std::time::Duration::from_millis(8));
             }
         }
-        let ctx = os::context::l1_selection::capture_foreground_context(
-            prev_raw,
-            clipboard_hwnd,
-            &settings,
-        );
-        // 隐私黑名单进程、本应用窗口或无效句柄绝不预缓截图，仅在用户主动触发后可按需挂载
-        let staged_screenshot = if prev_raw != 0 && ctx.source != ContextSource::PrivacyBlocked {
-            screenshot::capture_window_jpeg(prev_raw)
-        } else {
-            None
+        let (ctx, staged_raw) = match os::context::l1_selection::read_window_meta(prev_raw) {
+            None => (CaptureSessionContext::default(), None),
+            Some((source_app, source_title))
+                if os::context::l1_selection::is_privacy_blocked(
+                    &source_app,
+                    &source_title,
+                    &settings,
+                ) =>
+            {
+                (
+                    CaptureSessionContext {
+                        source: ContextSource::PrivacyBlocked,
+                        source_app,
+                        source_title,
+                        ..Default::default()
+                    },
+                    None,
+                )
+            }
+            Some((source_app, source_title)) => std::thread::scope(|scope| {
+                // 并行抓取原始窗口位图（~5-20ms）与 L1 选区，耗时 JPEG 编码与浏览器 URL 回填后置至弹窗之后
+                let shot_handle = scope.spawn(|| screenshot::capture_window_raw(prev_raw));
+                let ctx = os::context::l1_selection::capture_foreground_context_with_meta(
+                    prev_raw,
+                    clipboard_hwnd,
+                    source_app,
+                    source_title,
+                );
+                let staged_raw = shot_handle.join().ok().flatten();
+                (ctx, staged_raw)
+            }),
         };
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
             let _request = request;
             let state = handle.state::<AppState>();
             if !CAPTURE_PAUSED.load(Ordering::Acquire) {
-                show_capture(&handle, &state, ctx, staged_screenshot, start);
+                show_capture(&handle, &state, ctx, staged_raw, prev_raw, start);
             }
         });
     });
@@ -223,21 +244,39 @@ fn show_capture(
     app: &AppHandle,
     state: &AppState,
     mut ctx: CaptureSessionContext,
-    staged_screenshot: Option<CapturedImage>,
+    staged_raw: Option<RawWindowFrame>,
+    prev_raw: isize,
     start: Instant,
 ) {
     let latency = start.elapsed().as_millis() as u64;
     ctx.open_latency_ms = latency;
 
-    if let Ok(mut shot) = state.capture_screenshot.lock() {
-        // 保留草稿暂存期已附带的图片（如有），同时刷新本次触发的最新窗口预缓帧
-        shot.staged_window = staged_screenshot;
+    let capture_gen = state
+        .capture_generation
+        .fetch_add(1, Ordering::AcqRel)
+        .wrapping_add(1);
+
+    let staged_encode_job = if let Ok(mut shot) = state.capture_screenshot.lock() {
+        // 保留草稿暂存期已附带的图片（如有），同时刷新本次触发的最新窗口预缓原始帧
+        let (shot_gen, raw_arc) = shot.set_staged_raw(staged_raw);
         commands::sync_screenshot_meta(&mut ctx, &shot);
-    }
+        raw_arc.map(|raw| (shot_gen, raw))
+    } else {
+        None
+    };
 
     if let Ok(mut guard) = state.current_capture.lock() {
         *guard = ctx.clone();
     }
+
+    let browser_anchor_job = if prev_raw != 0
+        && ctx.source != ContextSource::PrivacyBlocked
+        && os::context::l1_selection::is_browser_app(&ctx.source_app)
+    {
+        Some((prev_raw, ctx.source_app.clone()))
+    } else {
+        None
+    };
 
     CAPTURE_OPEN.store(true, Ordering::Release);
     // An explicit capture takes priority. Finish native window changes before focusing input.
@@ -277,6 +316,42 @@ fn show_capture(
     let _ = state
         .db
         .record_telemetry("capture_open", Some(latency), None);
+
+    // 弹窗后异步完成耗时的 JPEG 压缩（并释放原始 BGRA 内存）以及浏览器地址栏 URL 回填
+    if let Some((shot_gen, raw)) = staged_encode_job {
+        let app_handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let encoded = screenshot::encode_raw_frame_to_jpeg(&raw);
+            drop(raw);
+            let state = app_handle.state::<AppState>();
+            if let Ok(mut shot) = state.capture_screenshot.lock() {
+                shot.finish_staged_encode(shot_gen, encoded);
+            };
+        });
+    }
+
+    if let Some((target_hwnd, source_app)) = browser_anchor_job {
+        let app_handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let Some(anchor) =
+                os::context::l1_selection::capture_browser_anchor(target_hwnd, &source_app)
+            else {
+                return;
+            };
+            let state = app_handle.state::<AppState>();
+            if state.capture_generation.load(Ordering::Acquire) != capture_gen {
+                return;
+            }
+            if let Ok(mut guard) = state.current_capture.lock() {
+                if state.capture_generation.load(Ordering::Acquire) == capture_gen
+                    && guard.source != ContextSource::Stripped
+                    && guard.source_anchor.is_none()
+                {
+                    guard.source_anchor = Some(anchor);
+                }
+            };
+        });
+    }
 }
 
 pub(crate) fn apply_edge_visibility(app: &AppHandle, hidden: bool) {
@@ -334,6 +409,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let _builder = TrayIconBuilder::with_id(shell_icon::TRAY_ID)
         .icon(shell_icon::current())
         .menu(&menu)
+        .show_menu_on_left_click(false)
         .tooltip("Mibo Note 认知信标")
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "open_main" => {
@@ -588,6 +664,7 @@ fn prepare_app_state(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> 
         data_dir,
         queue_notify: Arc::new(Notify::new()),
         current_capture: Mutex::new(CaptureSessionContext::default()),
+        capture_generation: AtomicU64::new(0),
         capture_screenshot: Mutex::new(CaptureScreenshotState::default()),
         drag_state: Mutex::new(WindowDragState::default()),
         voice: voice::VoiceSessionManager::default(),

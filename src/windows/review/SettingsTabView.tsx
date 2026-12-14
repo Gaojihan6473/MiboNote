@@ -117,10 +117,10 @@ const SHORTCUT_GROUPS: { title: string; desc: string; items: ShortcutEntry[] }[]
   },
   {
     title: "记录框内",
-    desc: "快速记下，或直接发给外部 AI",
+    desc: "快速记下，或打开外部 AI",
     items: [
       { label: "保存并回到原窗口", hint: "带选区或截图可直接回车", keys: ["Enter"] },
-      { label: "直接发给外部 AI", hint: "带上文字和现场打开网页", keys: ["Shift", "Enter"], joiner: "+" },
+      { label: "打开外部 AI", hint: "复制提问文字并打开网页，截图需另行添加", keys: ["Shift", "Enter"], joiner: "+" },
       { label: "附带或取消当前画面", keys: ["Alt", "S"], joiner: "+" },
       { label: "去掉附带的文字和来源", hint: "仅保留纯文字", keys: ["Alt", "X"], joiner: "+" },
       { label: "开始或停止语音输入", keys: ["Alt", "V"], joiner: "+" },
@@ -186,7 +186,7 @@ const SECTION_META: Record<
   },
   stats: {
     title: "使用统计",
-    desc: "所有记录与统计仅保存在本机，绝不上传第三方",
+    desc: "使用统计保存在这台电脑上",
   },
 };
 
@@ -1394,7 +1394,7 @@ export function SettingsTabView({
       <>
         <SettingGridRow
           title="记录概览"
-          desc="全部数据仅保存在本机，绝不上传第三方"
+          desc="不含废纸篓中的记录"
           align="top"
         >
           <div className="grid grid-cols-3 pt-0.5">

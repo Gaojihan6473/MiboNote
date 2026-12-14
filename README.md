@@ -6,7 +6,7 @@
 
 ## 下载与安装
 
-支持 Windows 10（19041 或更新版本）和 Windows 11 的 x64 电脑。从发布页的 **Assets** 下载 `QueryBeacon_0.2.7_x64-setup.exe` 并运行（为保证老版本无缝覆盖升级与数据兼容，安装包、可执行文件及本地数据目录沿用 `QueryBeacon` 标识）。首次安装时，如果电脑缺少 WebView2，安装程序会尝试联网下载。[下载 v0.2.7 Windows 试用版](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.7)
+支持 Windows 10（19041 或更新版本）和 Windows 11 的 x64 电脑。从发布页的 **Assets** 下载 `QueryBeacon_0.2.8_x64-setup.exe` 并运行（为保证老版本无缝覆盖升级与数据兼容，安装包、可执行文件及本地数据目录沿用 `QueryBeacon` 标识）。首次安装时，如果电脑缺少 WebView2，安装程序会尝试联网下载。[下载 v0.2.8 Windows 试用版](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.8)
 
 带中文字幕和旁白的演示视频可在首轮试用版的 **Assets** 中找到。[查看 v0.1.0 演示视频](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.1.0)
 

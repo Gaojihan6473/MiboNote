@@ -18,8 +18,8 @@ use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThre
 
 const CF_UNICODETEXT: u32 = 13;
 pub(super) const MAX_BACKUP_BYTES: usize = 4 * 1024 * 1024;
-const COPY_TIMEOUT: Duration = Duration::from_millis(100);
-const POLL_INTERVAL: Duration = Duration::from_millis(5);
+const COPY_TIMEOUT: Duration = Duration::from_millis(55);
+const POLL_INTERVAL: Duration = Duration::from_millis(3);
 
 struct Clipboard;
 

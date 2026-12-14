@@ -1377,14 +1377,14 @@ body,
   }
 }
 
-/* 右侧收起态停靠小块动效（A2-2 嵌合 · 光纤贴缘） */
+/* 右侧收起态停靠小块动效（克制分层：静默零打扰、悬停轻探让焦、捕获落签扫光） */
 .qb-dock-tab {
   width: var(--dock-idle-width);
   height: var(--dock-height);
   border-radius: var(--dock-radius) 0 0 var(--dock-radius);
   transition:
-    width 260ms var(--ease-snappy),
-    transform 200ms var(--ease-snappy),
+    width 200ms var(--ease-snappy),
+    transform 180ms var(--ease-snappy),
     opacity 180ms ease,
     background-color 220ms ease,
     box-shadow 220ms ease,
@@ -1403,10 +1403,18 @@ body,
   box-shadow: -3px 5px 14px -2px var(--dock-orb-glow), var(--shadow-dock) !important;
 }
 
+.qb-dock-tab[data-pressed="true"]:not(.qb-dock-dragging) {
+  transform: translateX(1px);
+  transition-duration: 90ms;
+}
+
 .qb-dock-mark {
   width: var(--dock-mark-width);
   height: var(--dock-mark-height);
-  transition: margin-left 260ms var(--ease-snappy), opacity 180ms ease;
+  overflow: visible;
+  transition:
+    margin-left 200ms var(--ease-snappy),
+    opacity 180ms ease;
 }
 
 .qb-dock-fiber {
@@ -1426,6 +1434,7 @@ body,
 @media (prefers-reduced-motion: reduce) {
   .qb-dock-tab,
   .qb-dock-mark,
+  .qb-dock-mark .mibo-ribbon,
   .qb-dock-fiber,
   .qb-dock-panel-btn {
     transition: none;
@@ -1473,15 +1482,66 @@ body,
   animation: qbDockAbsorb 540ms var(--ease-snappy);
 }
 
+/* 书签单轴轻响应：常驻微敛、悬停轻探、左钮退暗让焦、按下轻压、捕获扫光落签 */
+.qb-dock-mark .mibo-ribbon {
+  transform-origin: 64px 20px;
+  filter: saturate(0.76);
+  transition:
+    transform 200ms var(--ease-snappy),
+    opacity 180ms ease,
+    filter 200ms ease;
+}
+
+.qb-dock-mark .mibo-sheen-layer {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.qb-dock-tab[data-lit="true"]:not([data-paused="true"]) .mibo-ribbon,
+.qb-dock-tab.qb-dock-pulse .mibo-ribbon {
+  filter: saturate(1);
+}
+
+.qb-dock-tab[data-panel-hovered="true"] .mibo-ribbon {
+  opacity: 0.56;
+  filter: saturate(0.72);
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  .qb-dock-tab[data-lit="true"]:not([data-expanded="true"]):not([data-paused="true"]):not(.qb-dock-pulse) .mibo-ribbon {
+    transform: translateY(-1.5px);
+  }
+
+  .qb-dock-tab[data-expanded="true"]:not([data-panel-hovered="true"]):not([data-paused="true"]):not([data-pressed="true"]):not(.qb-dock-dragging):not(.qb-dock-pulse) .mibo-ribbon {
+    transform: translateY(-2.5px);
+    filter: saturate(1) drop-shadow(0 1px 3px rgba(255, 152, 10, 0.22));
+  }
+
+  .qb-dock-tab[data-pressed="true"]:not(.qb-dock-dragging) .mibo-ribbon {
+    transform: translateY(1.8px) scaleY(0.96);
+    filter: saturate(1);
+    transition-duration: 90ms;
+  }
+
+  .qb-dock-tab[data-sheen="true"]:not([data-paused="true"]) .mibo-sheen-layer {
+    animation: miboRibbonSheen 440ms ease-out forwards;
+  }
+
   .qb-dock-pulse .mibo-ribbon, .mibo-review .mibo-ribbon {
     animation: miboDrop 450ms ease-out;
   }
 }
 
+@keyframes miboRibbonSheen {
+  0% { opacity: 0; transform: translateY(36px); }
+  22% { opacity: 0.72; }
+  80% { opacity: 0.62; }
+  100% { opacity: 0; transform: translateY(-38px); }
+}
+
 @keyframes miboDrop {
   from { transform: translateY(-21%); opacity: 0; }
-  72% { transform: translateY(3%); filter: brightness(1.35); }
+  72% { transform: translateY(2.5%); opacity: 1; filter: brightness(1.26); }
   to { transform: none; opacity: 1; }
 }
 
@@ -1505,9 +1565,24 @@ body,
 }
 
 .qb-splash-wordmark {
-  width: 138.24px;
+  --word-rim: 255 254 250;
+  width: 121px;
+  overflow: visible;
   transform: translateX(-50%);
-  fill: var(--dock-logo-ink);
+  fill: #060607;
+  stroke: rgb(var(--word-rim) / 50%);
+  stroke-width: 6;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
+  filter:
+    drop-shadow(0 0 1.2px rgb(var(--word-rim) / 40%))
+    drop-shadow(0 1.3px 1px rgb(20 17 14 / 17%))
+    drop-shadow(0 3.3px 3.7px rgb(20 17 14 / 22%));
+}
+
+[data-theme="dark"] .qb-splash-wordmark {
+  --word-rim: 24 25 28;
+  fill: #fff;
 }
 
 .qb-splash-card {

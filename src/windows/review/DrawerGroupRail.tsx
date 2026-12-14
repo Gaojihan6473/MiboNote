@@ -453,7 +453,7 @@ export function DrawerGroupRail({
                     ? "+1"
                     : searchMode
                       ? searchDraftHitCount > 0
-                        ? `命中 ${searchDraftHitCount}`
+                        ? `${searchDraftHitCount} 条`
                         : "0"
                       : draftRecords.length}
                 </span>
@@ -589,7 +589,7 @@ export function DrawerGroupRail({
                 className="min-w-0 truncate text-[12px] font-semibold tracking-[0.01em]"
                 style={{ color: "var(--text-secondary)" }}
               >
-                {!inTrash && searchMode ? "抽屉 · 命中分布" : "抽屉"}
+                {!inTrash && searchMode ? "抽屉 · 搜索结果" : "抽屉"}
               </div>
               <button
                 type="button"
@@ -815,7 +815,7 @@ export function DrawerGroupRail({
                                 ? "+1"
                                 : searchMode
                                   ? searchUnfiledHitCount > 0
-                                    ? `命中 ${searchUnfiledHitCount}`
+                                    ? `${searchUnfiledHitCount} 条`
                                     : "0"
                                   : unfiledRecords.length}
                             </span>
@@ -1079,7 +1079,7 @@ export function DrawerGroupRail({
                                   ? "+1"
                                   : searchMode
                                     ? hitCount > 0
-                                      ? `命中 ${hitCount}`
+                                      ? `${hitCount} 条`
                                       : "0"
                                     : items.length}
                               </span>

@@ -3,6 +3,7 @@ use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{DynamicImage, GenericImageView, RgbImage};
 use std::io::Cursor;
+use std::sync::Arc;
 
 pub const MAX_IMAGE_EDGE_PX: u32 = 1280;
 const JPEG_QUALITY: u8 = 82;
@@ -22,18 +23,60 @@ impl CapturedImage {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct RawWindowFrame {
+    pub bgra: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
 #[derive(Debug, Default)]
 pub struct CaptureScreenshotState {
     pub staged_window: Option<CapturedImage>,
+    pub staged_raw: Option<Arc<RawWindowFrame>>,
+    pub staged_generation: u64,
     pub attached_original: Option<CapturedImage>,
     pub attached: Option<CapturedImage>,
     pub is_cropped: bool,
 }
 
 impl CaptureScreenshotState {
+    pub fn has_staged(&self) -> bool {
+        self.staged_window.is_some() || self.staged_raw.is_some()
+    }
+
+    pub fn set_staged_raw(
+        &mut self,
+        raw: Option<RawWindowFrame>,
+    ) -> (u64, Option<Arc<RawWindowFrame>>) {
+        self.staged_generation = self.staged_generation.wrapping_add(1);
+        self.staged_window = None;
+        let arc = raw.map(Arc::new);
+        self.staged_raw = arc.clone();
+        (self.staged_generation, arc)
+    }
+
+    pub fn finish_staged_encode(&mut self, generation: u64, encoded: Option<CapturedImage>) {
+        if self.staged_generation != generation {
+            return;
+        }
+        if self.staged_window.is_none() {
+            self.staged_window = encoded;
+        }
+        self.staged_raw = None;
+    }
+
+    pub fn clear_staged(&mut self) {
+        self.staged_generation = self.staged_generation.wrapping_add(1);
+        self.staged_window = None;
+        self.staged_raw = None;
+    }
+
     #[cfg(test)]
     pub fn reset_with_staged(&mut self, staged: Option<CapturedImage>) {
+        self.staged_generation = self.staged_generation.wrapping_add(1);
         self.staged_window = staged;
+        self.staged_raw = None;
         self.attached_original = None;
         self.attached = None;
         self.is_cropped = false;
@@ -46,11 +89,16 @@ impl CaptureScreenshotState {
     }
 
     pub fn clear_all(&mut self) {
-        self.staged_window = None;
+        self.clear_staged();
         self.clear_attached();
     }
 
     pub fn attach_staged(&mut self) -> Result<&CapturedImage, String> {
+        if self.staged_window.is_none() {
+            if let Some(raw) = self.staged_raw.take() {
+                self.staged_window = encode_raw_frame_to_jpeg(&raw);
+            }
+        }
         let Some(staged) = self.staged_window.clone() else {
             return Err("当前没有可用的窗口画面，可直接 Ctrl+V 贴图".to_string());
         };
@@ -162,8 +210,23 @@ pub fn crop_jpeg_normalized(
     encode_dynamic_to_jpeg(sub, MAX_IMAGE_EDGE_PX)
 }
 
+pub fn encode_raw_frame_to_jpeg(frame: &RawWindowFrame) -> Option<CapturedImage> {
+    let pixel_count = (frame.width as usize).checked_mul(frame.height as usize)?;
+    if frame.bgra.len() < pixel_count.checked_mul(4)? {
+        return None;
+    }
+    let mut rgb_bytes = Vec::with_capacity(pixel_count * 3);
+    for chunk in frame.bgra[..pixel_count * 4].as_chunks::<4>().0 {
+        rgb_bytes.push(chunk[2]); // R
+        rgb_bytes.push(chunk[1]); // G
+        rgb_bytes.push(chunk[0]); // B
+    }
+    let rgb = RgbImage::from_raw(frame.width, frame.height, rgb_bytes)?;
+    encode_dynamic_to_jpeg(DynamicImage::ImageRgb8(rgb), MAX_IMAGE_EDGE_PX).ok()
+}
+
 #[cfg(windows)]
-pub fn capture_window_jpeg(prev_hwnd_raw: isize) -> Option<CapturedImage> {
+pub fn capture_window_raw(prev_hwnd_raw: isize) -> Option<RawWindowFrame> {
     use std::ffi::c_void;
     use windows::Win32::Foundation::{BOOL, HWND, RECT};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
@@ -341,22 +404,17 @@ pub fn capture_window_jpeg(prev_hwnd_raw: isize) -> Option<CapturedImage> {
         }
     }
 
-    // 显式提前释放全部 GDI 句柄，再做 RGB 转换与 JPEG 压缩
+    // 显式提前释放全部 GDI 句柄，将耗时的 RGB 转换、缩放与 JPEG 编码推迟到弹窗之后异步执行
     drop(_select_guard);
     drop(_bmp_guard);
     drop(_mem_guard);
     drop(_screen_guard);
 
-    let mut rgb_bytes = Vec::with_capacity((width as usize) * (height as usize) * 3);
-    for chunk in bgra.as_chunks::<4>().0 {
-        rgb_bytes.push(chunk[2]); // R
-        rgb_bytes.push(chunk[1]); // G
-        rgb_bytes.push(chunk[0]); // B
-    }
-    drop(bgra);
-
-    let rgb = RgbImage::from_raw(width as u32, height as u32, rgb_bytes)?;
-    encode_dynamic_to_jpeg(DynamicImage::ImageRgb8(rgb), MAX_IMAGE_EDGE_PX).ok()
+    Some(RawWindowFrame {
+        bgra,
+        width: width as u32,
+        height: height as u32,
+    })
 }
 
 #[cfg(windows)]
@@ -376,7 +434,7 @@ fn is_buffer_all_black(bgra: &[u8]) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn capture_window_jpeg(_prev_hwnd_raw: isize) -> Option<CapturedImage> {
+pub fn capture_window_raw(_prev_hwnd_raw: isize) -> Option<RawWindowFrame> {
     None
 }
 
@@ -425,5 +483,39 @@ mod tests {
         let restored = st.restore_original().expect("restore");
         assert_eq!(restored.width, 800);
         assert!(!st.is_cropped);
+    }
+
+    #[test]
+    fn staged_raw_encodes_on_demand_and_respects_generation() {
+        let raw = RawWindowFrame {
+            bgra: [40, 120, 210, 255].repeat(64 * 32),
+            width: 64,
+            height: 32,
+        };
+        let mut st = CaptureScreenshotState::default();
+        let (gen1, arc1) = st.set_staged_raw(Some(raw.clone()));
+        assert!(st.has_staged());
+        assert!(arc1.is_some());
+
+        // 用户抢在后台转码前按下 Alt+S：立即就地编码并释放 raw 帧
+        let attached = st.attach_staged().expect("on-demand attach");
+        assert_eq!(attached.width, 64);
+        assert_eq!(attached.height, 32);
+        assert!(st.staged_raw.is_none());
+        assert!(st.staged_window.is_some());
+
+        // 清空后，旧 generation 的后台编码结果不得回写
+        st.clear_staged();
+        assert!(!st.has_staged());
+        let late = encode_raw_frame_to_jpeg(&raw);
+        st.finish_staged_encode(gen1, late);
+        assert!(!st.has_staged());
+
+        // 正常后台编码回写：释放 raw 帧并保留 JPEG
+        let (gen2, arc2) = st.set_staged_raw(Some(raw));
+        let encoded = encode_raw_frame_to_jpeg(arc2.as_ref().expect("arc"));
+        st.finish_staged_encode(gen2, encoded);
+        assert!(st.staged_raw.is_none());
+        assert!(st.staged_window.is_some());
     }
 }

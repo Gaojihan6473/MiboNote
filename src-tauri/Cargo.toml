@@ -1,6 +1,6 @@
 [package]
 name = "querybeacon"
-version = "0.2.7"
+version = "0.2.8"
 description = "Mibo Note（认知信标）- 发散型疑问捕获与异步消化工具"
 authors = ["Mibo Note"]
 edition = "2021"

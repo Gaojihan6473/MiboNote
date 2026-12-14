@@ -1499,7 +1499,7 @@ export function CaptureWindow() {
                 ? "记下此刻的想法，或直接回车留存选区..."
                 : hasImage
                   ? "记下此刻的想法，或直接回车留存画面..."
-                  : "记下此刻闪过的念头、疑问或速记..."
+                  : "记下此刻的想法…"
             }
             className="w-full resize-none border-0 bg-transparent p-0 pr-14 text-[15px] leading-[1.55] outline-none select-text placeholder:opacity-55"
             style={{

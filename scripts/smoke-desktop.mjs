@@ -369,10 +369,29 @@ async function run() {
         () => splash.evalJson(`Boolean(document.querySelector('.qb-splash-card'))`),
         { timeoutMs: 3_000, intervalMs: 25, label: "splash document is ready for animation sampling" },
       );
+      if (SCREENSHOT_DIR) {
+        if (process.argv.includes("--dark-splash") || process.argv.includes("--light-splash")) {
+          await waitFor(() => splash.evalJson(`Number(document.querySelector('.qb-splash').dataset.elapsed) > 0`),
+            { timeoutMs: 2000, intervalMs: 16, label: "splash theme initialized" });
+          const theme = process.argv.includes("--dark-splash") ? "dark" : "light";
+          await splash.evalJson(`document.documentElement.dataset.theme = '${theme}'`);
+        }
+        await waitFor(() => splash.evalJson(`Number(document.querySelector('.qb-splash').dataset.elapsed) >= 880`),
+          { timeoutMs: 2000, intervalMs: 16, label: "settled splash lettering" });
+        await splash.screenshot("splash-wordmark.png");
+        const inkMatches = await splash.evalJson(`(() => {
+          const dark = document.documentElement.dataset.theme === 'dark';
+          const paths = document.querySelectorAll('.qb-splash-wordmark path');
+          return paths.length === 8 && [...paths].every(path =>
+            getComputedStyle(path).fill === (dark ? 'rgb(255, 255, 255)' : 'rgb(6, 6, 7)'));
+        })()`);
+        if (!inkMatches) throw new Error("Splash wordmark ink does not match the active theme");
+      }
       const landing = await splash.evalJson(`(async () => {
         const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
         const root = document.querySelector('.qb-splash');
         const card = root.querySelector('.qb-splash-card');
+        const word = root.querySelector('.qb-splash-wordmark');
         const mark = card.querySelector('svg');
         let synchronized = true;
         let clippedBeforeArrival = false;
@@ -381,6 +400,7 @@ async function run() {
           await frame();
           const elapsed = Number(root.dataset.elapsed);
           if (!Number.isFinite(elapsed) || elapsed < 1450) continue;
+          synchronized &&= word.querySelectorAll('path').length === 8 && getComputedStyle(word).opacity === '0';
           const cardBox = card.getBoundingClientRect();
           const markBox = mark.getBoundingClientRect();
           const gap = innerWidth - cardBox.right;
@@ -1494,7 +1514,7 @@ async function run() {
     await review.evalJson(`document.querySelector('[data-drawer-unfiled="true"]').click()`);
     await waitFor(
       () => review.evalJson(`document.querySelector('[data-drawer-unfiled="true"]')?.getAttribute('data-selected') === 'true' &&
-        Array.from(document.querySelectorAll('[data-drawer-card-id]')).some((c) => c.textContent.includes(${JSON.stringify(staleDraftText)}) && c.textContent.includes('自然沉降')) &&
+        Array.from(document.querySelectorAll('[data-drawer-card-id]')).some((c) => c.textContent.includes(${JSON.stringify(staleDraftText)}) && c.textContent.includes('自动移入')) &&
         Array.from(document.querySelectorAll('[data-drawer-card-id]')).some((c) => c.textContent.includes(${JSON.stringify(drawerSecondRecord.text)}))`),
       { timeoutMs: 4_000, label: "unfiled drawer shows 14-day settled draft and archived records" },
     );
@@ -1922,8 +1942,8 @@ async function run() {
     // 多词乱序搜索 + 右翼命中分布联动、向 0 命中分组拖入卡片与二次聚焦
     await setSidebarSearch("第二条 抽屉");
     await waitFor(
-      () => review.evalJson(`document.querySelector('[data-drawer-rail="true"]')?.innerText.includes('命中分布') &&
-        document.querySelector('[data-drawer-group-name="问题排查"] [data-drawer-group-badge]')?.textContent.includes('命中 1') &&
+      () => review.evalJson(`document.querySelector('[data-drawer-rail="true"]')?.innerText.includes('抽屉 · 搜索结果') && document.body.innerText.includes('全部结果') &&
+        document.querySelector('[data-drawer-group-name="问题排查"] [data-drawer-group-badge]')?.textContent.trim() === '1 条' &&
         document.querySelector('[data-drawer-group-name="AI 提示词"]')?.classList.contains('search-miss') &&
         document.querySelectorAll('[data-drawer-card-id]').length === 1`),
       { timeoutMs: 3_000, label: "multi-word unordered search updates right rail hit distribution and dims misses" },
@@ -1934,7 +1954,7 @@ async function run() {
       `[data-drawer-group-name="AI 提示词"]`,
     );
     await waitFor(
-      () => review.evalJson(`document.querySelector('[data-drawer-group-name="AI 提示词"] [data-drawer-group-badge]')?.textContent.includes('命中 1') &&
+      () => review.evalJson(`document.querySelector('[data-drawer-group-name="AI 提示词"] [data-drawer-group-badge]')?.textContent.trim() === '1 条' &&
         !document.querySelector('[data-drawer-group-name="AI 提示词"]')?.classList.contains('search-miss') &&
         document.querySelector('[data-drawer-group-name="问题排查"]')?.classList.contains('search-miss')`),
       { timeoutMs: 3_000, label: "dragging matched card into 0-hit group works during search" },
@@ -1944,14 +1964,14 @@ async function run() {
       `[data-drawer-group-name="问题排查"]`,
     );
     await waitFor(
-      () => review.evalJson(`document.querySelector('[data-drawer-group-name="问题排查"] [data-drawer-group-badge]')?.textContent.includes('命中 1') &&
+      () => review.evalJson(`document.querySelector('[data-drawer-group-name="问题排查"] [data-drawer-group-badge]')?.textContent.trim() === '1 条' &&
         document.querySelector('[data-drawer-group-name="AI 提示词"]')?.classList.contains('search-miss')`),
       { timeoutMs: 3_000, label: "dragging matched card back into original group during search" },
     );
     // 点击命中分组二次聚焦，再点取消
     await review.evalJson(`document.querySelector('[data-drawer-group-name="问题排查"]').click()`);
     await waitFor(
-      () => review.evalJson(`document.body.innerText.includes('看全部命中')`),
+      () => review.evalJson(`document.body.innerText.includes('查看全部结果')`),
       { timeoutMs: 3_000, label: "clicking matched group enters secondary search focus" },
     );
     await clearDrawerSearch();
@@ -2096,7 +2116,7 @@ async function run() {
     await review.evalJson(`document.querySelector('[data-drawer-unfiled="true"]').click()`);
     console.log("[smoke] Drawer groups create/rename/move/placeholder-reorder/search-distribution/delete & cross-zone draft<->unfiled verified.");
 
-    // 废纸篓回归（详情扔进废纸篓 -> 按钮撤销 -> 拖拽左卡至右翼底部废纸篓通栏 -> Ctrl+Z 撤销 -> 渐隐 -> 右翼底栏同台进入废纸篓 -> 浮笺回看并捡回草稿 -> 点草稿切回）
+    // 废纸篓回归（详情扔进废纸篓 -> 按钮撤销 -> 拖拽左卡至右翼底部废纸篓通栏 -> Ctrl+Z 撤销 -> 渐隐 -> 右翼底栏同台进入废纸篓 -> 浮笺回看并恢复到草稿 -> 点草稿切回）
     const verifyRestoredRecord = async (label) => {
       await waitFor(() => review.evalJson(`Array.from(document.querySelectorAll('[data-drawer-card-id]')).some((el) => el.textContent.includes(${JSON.stringify(deletedRecordText)}))`), {
         timeoutMs: 3_000, label,
@@ -2165,7 +2185,7 @@ async function run() {
         !document.body.innerText.includes(${JSON.stringify(deletedRecordText)})`),
       { timeoutMs: 6_000, label: "trash undo toast disappears after fading" },
     );
-    // 从右翼底部废纸篓通栏同台进入废纸篓视图（右翼保留、废纸篓选中态为整栏轻脊），打开居中只读浮笺并捡回草稿
+    // 从右翼底部废纸篓通栏同台进入废纸篓视图（右翼保留、废纸篓选中态为整栏轻脊），打开居中只读浮笺并恢复到草稿
     await review.evalJson(`document.querySelector('[data-drawer-trash-btn="true"]').click()`);
     await waitFor(
       () => review.evalJson(`Boolean(document.querySelector('[data-drawer-workbench="true"]')) &&
@@ -2196,10 +2216,10 @@ async function run() {
     })()`);
     await waitFor(
       () => review.evalJson(`Boolean(document.querySelector('[data-trash-detail-modal="true"]')) &&
-        document.querySelector('[data-trash-detail-modal="true"]').innerText.includes('捡回草稿')`),
+        document.querySelector('[data-trash-detail-modal="true"]').innerText.includes('恢复到草稿')`),
       { timeoutMs: 3_000, label: "trash centered read-only detail modal opens cleanly" },
     );
-    await clickButtonByText("捡回草稿", true);
+    await clickButtonByText("恢复到草稿", true);
     await waitFor(
       () => review.evalJson(`!document.querySelector('[data-trash-detail-modal="true"]') &&
         document.body.innerText.includes('废纸篓为空')`),
@@ -2243,7 +2263,7 @@ async function run() {
       ["AI 与语音", "配置用于后台整理的 AI 模型、直接问 AI 网页以及语音输入"],
       ["笔记导出", "设置「导出」本地 Markdown 笔记的保存位置与文件格式"],
       ["快捷键", "常用按键速查，不切窗口就能快速记下和回看想法"],
-      ["使用统计", "所有记录与统计仅保存在本机，绝不上传第三方"],
+      ["使用统计", "使用统计保存在这台电脑上"],
     ]) {
       await clickButtonByText(navLabel, true);
       await waitFor(
@@ -2428,7 +2448,7 @@ async function run() {
     );
     await review.evalJson(`window.__TAURI_INTERNALS__.invoke('open_review_window', { initialTab: 'telemetry' })`);
     await waitFor(
-      () => review.evalJson(`document.querySelector('[role="dialog"][aria-label="设置"]')?.innerText.includes('全部数据仅保存在本机')`),
+      () => review.evalJson(`document.querySelector('[role="dialog"][aria-label="设置"]')?.innerText.includes('不含废纸篓中的记录')`),
       { timeoutMs: 3_000, label: "telemetry route opens Usage Stats section" },
     );
     console.log("[smoke] Reminder mode switching, instant theme, persistence and legacy deep-link compatibility verified.");

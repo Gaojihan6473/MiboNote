@@ -95,7 +95,7 @@ flowchart TB
 
 * **启动与防主线程死锁：** Tauri 启动时先初始化 SQLite 并注册 `AppState`，进入事件循环后再创建预热 WebView（确保边缘与捕获窗首条 IPC 可读设置）。Windows WebView2 严禁在同步命令、托盘回调或 `run_on_main_thread` 中直接调用 `WebviewWindowBuilder::build()`，新建窗口一律经由 `async fn` + `tauri::async_runtime::spawn` 完成。
 * **桌面品牌**　Mibo Note 的开场、耳片和主面板共用 `MiboMark.tsx`、`dockMark.ts` 和主题变量。成功收回时由可见耳片响应 `beacon:capture-flash`，重复事件重启动画。Windows 主窗口与托盘通过 `shell_icon.rs` 共用透明底图标。按 SystemUsesLightTheme 选择墨黑或反白书页，收到主题变更事件时更新。EXE 和安装资源保留暖纸底，快捷方式使用 `mibo-inset-v5.ico`。保留 QueryBeacon 的 NSIS productName、EXE、应用标识、数据目录、凭据键和导出文件名。[定稿和时间轴](docs/mibo-note/README.md)。
-* **开场与停靠交接：** `beacon-splash` 的卡片和标志由同一 requestAnimationFrame 时钟驱动 2300ms，按工作区和实际锚点计算右边距与顶部位置，避免分数 DPI 下末帧平移透底，抵达右缘后以零起止速度收进半嵌位置。落点以 `beacon-edge` 的实际物理坐标计算，两窗共用标志路径、静默尺寸和颜色，并禁用各自的 DWM 系统显隐动画。`beacon-edge` 在隐藏时提交静默布局和主题，通过 `edge_dock_prepared` 应答。收到 `finish_splash` 后，在同一次主线程回调中经 Tauri 显示边缘窗并隐藏、关闭开场窗。可见性、鼠标穿透和禁止抢焦点统一由 Tauri/Tao 管理，确保首次悬停刷新窗口样式时沿用正确的可见状态。边缘窗绘制首帧后用常规过渡恢复实时状态。启动中主动捕获时，在主线程先完成一次交接，再聚焦输入窗。捕获期间不自动打开设置引导，避免抢焦点。系统减少动态效果、已隐身或启动异常走直接交接或原生超时兜底。
+* **开场与停靠交接：** `beacon-splash` 的卡片和标志由同一 requestAnimationFrame 时钟驱动 2300ms，字标的八条路径按阅读顺序从中心调整间距，共用固定主题字色、反色柔边和整行投影。由 CSS 按应用主题选色，不读取屏幕像素。卡片附加阴影随缩小进度同步降低偏移、模糊、扩散距离和不透明度，最后仅保留静默停靠阴影。按工作区和实际锚点计算右边距与顶部位置，避免分数 DPI 下末帧平移透底，抵达右缘后以零起止速度收进半嵌位置。落点以 `beacon-edge` 的实际物理坐标计算，两窗共用标志路径、静默尺寸和颜色，并禁用各自的 DWM 系统显隐动画。`beacon-edge` 在隐藏时提交静默布局和主题，通过 `edge_dock_prepared` 应答。收到 `finish_splash` 后，在同一次主线程回调中经 Tauri 显示边缘窗并隐藏、关闭开场窗。可见性、鼠标穿透和禁止抢焦点统一由 Tauri/Tao 管理，确保首次悬停刷新窗口样式时沿用正确的可见状态。边缘窗绘制首帧后用常规过渡恢复实时状态。启动中主动捕获时，在主线程先完成一次交接，再聚焦输入窗。捕获期间不自动打开设置引导，避免抢焦点。系统减少动态效果、已隐身或启动异常走直接交接或原生超时兜底。
 * **首帧与主题：** 主面板创建时根据持久化外观设置初始化原生窗口和 WebView2 的画布底色，并将主题模式传给前端首帧。`applyTheme` 在切换主题 token 的一帧内暂停局部 CSS 过渡，使同一窗口内的各区同步改色，随后恢复交互过渡。主题选择串行写入，边缘与记录窗继续由主题事件更新。
 * **主面板窗口控制与设置浮层：** `beacon-review` 创建时默认尺寸 `980×640`（最小 `720×520`）、显式开启 `resizable`/`maximizable`/`minimizable`；顶栏最小化、最大化/还原及状态读取统一经由 Rust `#[tauri::command]`（`minimize_review_window` / `toggle_maximize_review_window` / `is_review_window_maximized`）与 `beacon:review-maximized` 事件同步收口至 `src/shared/ipc.ts`，不放宽前端 `capabilities/default.json` 权限；设置页以内嵌居中浮层模态卡形式挂载在主面板之上，不新建第 4 个常驻 WebView 亦不销毁底层阅读现场。
 * **DWM 零淡底框保障：** `beacon-edge` 与 `beacon-capture` 为无边框透明窗，启动与显示前调用 `DwmSetWindowAttribute` 显式设置 `DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE` 与 `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_DONOTROUND`；前端弃用 `backdrop-filter`，采用 100% 不透明实心卡片 + 预留透明阴影衰减边距，彻底消除 Windows 11 1px 系统边框与阴影裁切。
@@ -127,7 +127,7 @@ flowchart TB
 * **精简卡片与详情浮笺：** 卡片底脚移除 `已导出` 外显印记（详情浮笺仍保留 `已导出笔记 ↗` 打开入口）；抽屉「未分组」中 `status = 'expired'` 的沉降记录在底脚轻显 `自然沉降`；详情浮笺顶栏保持极简（仅展示创建时间、上下翻页与关闭，无分组下拉），底部操作栏原地支持 `整理中 / 重新整理 / 生成线索`。跨区与分组 IPC 收口于 `src/shared/ipc.ts`。`create_drawer_group`、`delete_drawer_group`、`move_beacon_to_group` 与 `move_beacon_to_draft` 维护记录归属、状态与人工覆盖锁。删除分组将组内记录退回抽屉「未分组」（`archived`）。
 * **整组拖拽换序：** `DrawerGroupRail` 在拖起时测量原始行距，以相对布局定位的 `top` 过渡展示占位与让位，保持纸叠的布局绘制路径。列表内松手时保留正在运行的过渡，待到位后在同一次渲染里移除预览偏移并换序，通过 `reorder_drawer_groups` 保存。取消拖拽时将预览目标设回原位。落位后等待指针再次移动才恢复悬停反馈，换序期间沿用分组焦点样式。系统开启减少动态效果时直接更新位置。换序只更新排序值，组内记录的 `cluster_id` 保持原值。
 * **密钥设置显示：** `SettingsTabView` 在状态行显示 IPC 返回的已保存 API Key 尾号。密码输入框显示替换提示，输入新值后按现有设置流程保存。
-* **切换隔离与自动保存：** 待批阅与全部记录均以记录 `id` 作为详情组件 React `key`，切换时旧详情提交本条草稿。正文（`save_beacon_text`）与批注（`save_user_note`）共用 650ms 防抖串行自动保存（IME 组字期暂停）；导出、补词重算或关闭主面板前等待已提交保存落盘。
+* **切换隔离与自动保存：** 待批阅与全部记录均以记录 `id` 作为详情组件 React `key`，切换时旧详情提交本条草稿。正文（`save_beacon_text`）与批注（`save_user_note`）共用 650ms 防抖串行自动保存（IME 组字期暂停）；导出、补充背景后重新生成或关闭主面板前等待已提交保存落盘。
 * **切换与刷新首帧：** 记录列表在渲染时解析有效选中项及详情，提交画面前重置详情滚动位置。数据刷新保留上次成功结果，只有最新请求才替换画面；主面板首屏与设置浮层的加载提示延迟 `180ms` 出现，避免本地快速返回时闪现加载文案。设置浮层使用一层淡入，分组切换从各分组顶部显示。
 * **截图详情首帧：** 现场贴条依据记录的 `imagePath` 首帧预留 `108×64` 缩略图位置，并从同一元数据推导现场类型和来源标题。WebView2 解码成功后只更新占位框内的图片，忽略已经切离的记录请求。主面板内存最多缓存最近三张小图的 data URL，单项最多 524,288 个字符，用于切回记录时直接显示。
 * **Markdown 实时预览：** 单一原生 `textarea` 保持整篇选区/撤销/IME 体验，通过镜像行高定位当前行显示源码，其余行由 React 渲染安全 Markdown 子集（HTML 与图片语法按纯文本显示，HTTP(S) 链接仅在点击时经 IPC 打开）。
@@ -258,8 +258,8 @@ stateDiagram-v2
     archived --> trashed : "免弹窗「扔进废纸篓」"
     exported --> trashed : "免弹窗「扔进废纸篓」"
     expired --> trashed : "免弹窗「扔进废纸篓」"
-    trashed --> ready : "在废纸篓点「捡回草稿」或撤销恢复"
-    trashed --> [*] : "彻底清除 / 清空纸篓 / 满 30 天自动物理清理"
+    trashed --> ready : "在废纸篓点「恢复到草稿」或撤销恢复"
+    trashed --> [*] : "永久删除 / 清空纸篓 / 满 30 天自动物理清理"
 ```
 
 ### 3.3 亮光闸门与代谢调度

@@ -28,11 +28,36 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     trimmed.chars().take(max_chars).collect()
 }
 
+pub fn is_browser_app(source_app: &str) -> bool {
+    matches!(
+        source_app.to_ascii_lowercase().as_str(),
+        "msedge.exe" | "chrome.exe" | "brave.exe" | "firefox.exe" | "arc.exe"
+    )
+}
+
 #[cfg(windows)]
-pub fn capture_foreground_context(
+pub fn read_window_meta(prev_hwnd_raw: isize) -> Option<(String, String)> {
+    use std::ffi::c_void;
+    use windows::Win32::Foundation::HWND;
+
+    if !crate::os::focus::is_valid_window_raw(prev_hwnd_raw) {
+        return None;
+    }
+    let hwnd = HWND(prev_hwnd_raw as *mut c_void);
+    Some((get_process_name(hwnd), get_window_title(hwnd)))
+}
+
+#[cfg(not(windows))]
+pub fn read_window_meta(_prev_hwnd_raw: isize) -> Option<(String, String)> {
+    None
+}
+
+#[cfg(windows)]
+pub fn capture_foreground_context_with_meta(
     prev_hwnd_raw: isize,
     clipboard_hwnd_raw: isize,
-    settings: &AppSettings,
+    source_app: String,
+    source_title: String,
 ) -> CaptureSessionContext {
     use std::ffi::c_void;
     use windows::Win32::Foundation::HWND;
@@ -41,21 +66,8 @@ pub fn capture_foreground_context(
         return CaptureSessionContext::default();
     }
     let hwnd = HWND(prev_hwnd_raw as *mut c_void);
-
-    let source_app = get_process_name(hwnd);
-    let source_title = get_window_title(hwnd);
-
-    if is_privacy_blocked(&source_app, &source_title, settings) {
-        return CaptureSessionContext {
-            source: ContextSource::PrivacyBlocked,
-            source_app,
-            source_title,
-            ..Default::default()
-        };
-    }
-
     let clipboard_window = HWND(clipboard_hwnd_raw as *mut c_void);
-    let (selected, source_anchor) = read_selection_and_url(hwnd, clipboard_window, &source_app);
+    let selected = read_selection(hwnd, clipboard_window);
 
     match selected {
         Some(raw_text) if !raw_text.trim().is_empty() => {
@@ -67,7 +79,6 @@ pub fn capture_foreground_context(
                 selection_char_len: char_len,
                 source_app,
                 source_title,
-                source_anchor,
                 ..Default::default()
             }
         }
@@ -75,17 +86,17 @@ pub fn capture_foreground_context(
             source: ContextSource::None,
             source_app,
             source_title,
-            source_anchor,
             ..Default::default()
         },
     }
 }
 
 #[cfg(not(windows))]
-pub fn capture_foreground_context(
+pub fn capture_foreground_context_with_meta(
     _prev_hwnd_raw: isize,
     _clipboard_hwnd_raw: isize,
-    _settings: &AppSettings,
+    _source_app: String,
+    _source_title: String,
 ) -> CaptureSessionContext {
     CaptureSessionContext::default()
 }
@@ -156,23 +167,20 @@ fn get_process_name(hwnd: windows::Win32::Foundation::HWND) -> String {
 }
 
 #[cfg(windows)]
-fn read_selection_and_url(
+fn read_selection(
     hwnd: windows::Win32::Foundation::HWND,
     clipboard_window: windows::Win32::Foundation::HWND,
-    source_app: &str,
-) -> (Option<String>, Option<String>) {
+) -> Option<String> {
     use std::time::{Duration, Instant};
-    use windows::core::VARIANT;
     use windows::Win32::Foundation::POINT;
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_MULTITHREADED,
     };
-    use windows::Win32::UI::Accessibility::{
-        CUIAutomation8, IUIAutomation2, TreeScope_Descendants, UIA_ControlTypePropertyId,
-        UIA_EditControlTypeId, UIA_ValueValuePropertyId,
+    use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation2};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetAncestor, GetCursorPos, WindowFromPoint, GA_ROOT,
     };
-    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
     struct ComGuard;
     impl Drop for ComGuard {
@@ -183,24 +191,20 @@ fn read_selection_and_url(
 
     let copy = || super::clipboard_probe::probe(hwnd, clipboard_window, MAX_CONTEXT_CHARS);
     if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
-        return (copy(), None);
+        return copy();
     }
     let _com = ComGuard;
 
     let Ok(uia): Result<IUIAutomation2, _> =
         (unsafe { CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) })
     else {
-        return (copy(), None);
+        return copy();
     };
     let _ = unsafe { uia.SetAutoSetFocus(false) };
-    let _ = unsafe { uia.SetConnectionTimeout(60) };
-    let _ = unsafe { uia.SetTransactionTimeout(60) };
-    let is_browser = matches!(
-        source_app.to_ascii_lowercase().as_str(),
-        "msedge.exe" | "chrome.exe" | "brave.exe" | "firefox.exe" | "arc.exe"
-    );
+    let _ = unsafe { uia.SetConnectionTimeout(45) };
+    let _ = unsafe { uia.SetTransactionTimeout(45) };
 
-    let deadline = Instant::now() + Duration::from_millis(90);
+    let deadline = Instant::now() + Duration::from_millis(55);
     let root = unsafe { uia.ElementFromHandle(hwnd) }.ok();
     let focused = if crate::os::focus::is_window_foreground(hwnd.0 as isize) {
         unsafe { uia.GetFocusedElement() }.ok()
@@ -210,7 +214,7 @@ fn read_selection_and_url(
     if focused.as_ref().is_some_and(|element| {
         unsafe { element.CurrentIsPassword() }.is_ok_and(|value| value.as_bool())
     }) {
-        return (None, None);
+        return None;
     }
     let selection = root.as_ref().and_then(|root| {
         focused
@@ -222,9 +226,19 @@ fn read_selection_and_url(
                     return None;
                 }
                 // Alt can move keyboard focus to a menu while the pointer is
-                // still over the originally highlighted text.
+                // still over the originally highlighted text. Skip when cursor
+                // is outside the target window (e.g. clicking the edge dock).
                 let mut point = POINT::default();
                 unsafe { GetCursorPos(&mut point) }.ok()?;
+                let under_cursor = unsafe { WindowFromPoint(point) };
+                let root_under_cursor = if under_cursor.0.is_null() {
+                    under_cursor
+                } else {
+                    unsafe { GetAncestor(under_cursor, GA_ROOT) }
+                };
+                if root_under_cursor != hwnd {
+                    return None;
+                }
                 let element = unsafe { uia.ElementFromPoint(point) }.ok()?;
                 if unsafe { element.CurrentIsPassword() }.ok()?.as_bool() {
                     return None;
@@ -241,33 +255,66 @@ fn read_selection_and_url(
             })
     });
 
-    let mut anchor: Option<String> = None;
-    if is_browser && Instant::now() < deadline {
-        if let Some(root) = root {
-            let edit_type = VARIANT::from(UIA_EditControlTypeId.0);
-            if let Ok(cond) =
-                unsafe { uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &edit_type) }
-            {
-                if let Ok(edit) = unsafe { root.FindFirst(TreeScope_Descendants, &cond) } {
-                    if let Ok(val) =
-                        unsafe { edit.GetCurrentPropertyValue(UIA_ValueValuePropertyId) }
-                    {
-                        let candidate = val.to_string();
-                        if candidate.starts_with("http://") || candidate.starts_with("https://") {
-                            anchor = Some(candidate);
-                        } else if !candidate.is_empty()
-                            && candidate.contains('.')
-                            && !candidate.contains(' ')
-                        {
-                            anchor = Some(format!("https://{candidate}"));
-                        }
-                    }
-                }
-            }
+    selection.or_else(copy)
+}
+
+/// 弹窗后在后台异步读取浏览器地址栏 URL，不阻塞捕获窗呼出。
+#[cfg(windows)]
+pub fn capture_browser_anchor(prev_hwnd_raw: isize, source_app: &str) -> Option<String> {
+    use std::ffi::c_void;
+    use windows::core::VARIANT;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_MULTITHREADED,
+    };
+    use windows::Win32::UI::Accessibility::{
+        CUIAutomation8, IUIAutomation2, TreeScope_Descendants, UIA_ControlTypePropertyId,
+        UIA_EditControlTypeId, UIA_ValueValuePropertyId,
+    };
+
+    if !is_browser_app(source_app) || !crate::os::focus::is_valid_window_raw(prev_hwnd_raw) {
+        return None;
+    }
+
+    struct ComGuard;
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() };
         }
     }
 
-    (selection.or_else(copy), anchor)
+    if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+        return None;
+    }
+    let _com = ComGuard;
+
+    let uia: IUIAutomation2 =
+        unsafe { CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) }.ok()?;
+    let _ = unsafe { uia.SetAutoSetFocus(false) };
+    let _ = unsafe { uia.SetConnectionTimeout(60) };
+    let _ = unsafe { uia.SetTransactionTimeout(60) };
+
+    let hwnd = HWND(prev_hwnd_raw as *mut c_void);
+    let root = unsafe { uia.ElementFromHandle(hwnd) }.ok()?;
+    let edit_type = VARIANT::from(UIA_EditControlTypeId.0);
+    let cond =
+        unsafe { uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &edit_type) }.ok()?;
+    let edit = unsafe { root.FindFirst(TreeScope_Descendants, &cond) }.ok()?;
+    let val = unsafe { edit.GetCurrentPropertyValue(UIA_ValueValuePropertyId) }.ok()?;
+    let candidate = val.to_string();
+    if candidate.starts_with("http://") || candidate.starts_with("https://") {
+        Some(candidate)
+    } else if !candidate.is_empty() && candidate.contains('.') && !candidate.contains(' ') {
+        Some(format!("https://{candidate}"))
+    } else {
+        None
+    }
+}
+
+#[cfg(not(windows))]
+pub fn capture_browser_anchor(_prev_hwnd_raw: isize, _source_app: &str) -> Option<String> {
+    None
 }
 
 #[cfg(windows)]

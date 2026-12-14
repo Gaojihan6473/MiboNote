@@ -200,7 +200,7 @@ export function AiClueDrawer({
                     <button
                       type="button"
                       onClick={() => setHintOpen((v) => !v)}
-                      title="理解跑偏？补充一句背景词让 AI 重算"
+                      title="补充背景，让 AI 重新理解这条记录"
                       className="qb-btn-ghost-muted inline-flex cursor-pointer items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium"
                       style={
                         hintOpen
@@ -212,7 +212,7 @@ export function AiClueDrawer({
                       }
                     >
                       <RefreshCw size={10.5} />
-                      <span>{hintOpen ? "收起" : "补词重算"}</span>
+                      <span>{hintOpen ? "收起" : "补充背景"}</span>
                     </button>
                   )}
                   {onEscapeToAi && (
@@ -231,7 +231,7 @@ export function AiClueDrawer({
             </div>
           )}
 
-          {/* 原地补词重算输入框（平滑展开/收起） */}
+          {/* 原地补充背景输入框（平滑展开/收起） */}
           {onReanalyzeWithHint && (
             <div
               data-open={hintOpen ? "true" : "false"}
@@ -274,7 +274,7 @@ export function AiClueDrawer({
                     className="qb-transition shrink-0 cursor-pointer rounded-[6px] border-0 px-2 py-0.5 text-[11px] font-medium disabled:cursor-default disabled:opacity-45"
                     style={{ backgroundColor: "var(--accent-beacon)", color: "#fff" }}
                   >
-                    {submittingHint ? "提交中..." : "重算"}
+                    {submittingHint ? "提交中..." : "重新生成"}
                   </button>
                 </div>
               </div>

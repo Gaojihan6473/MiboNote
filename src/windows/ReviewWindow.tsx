@@ -604,9 +604,9 @@ export function ReviewWindow() {
       try {
         await ipc.restoreFromTrash(id);
         await refreshData();
-        showToast("已捡回草稿");
+        showToast("已恢复到草稿");
       } catch (err) {
-        showToast(`捡回草稿失败：${String(err)}`);
+        showToast(`恢复到草稿失败：${String(err)}`);
       }
     },
     [refreshData, showToast],
@@ -617,9 +617,9 @@ export function ReviewWindow() {
       try {
         await ipc.permanentlyDeleteBeacon(id);
         await refreshData();
-        showToast("已彻底清除");
+        showToast("已永久删除");
       } catch (err) {
-        showToast(`彻底清除失败：${String(err)}`);
+        showToast(`永久删除失败：${String(err)}`);
       }
     },
     [refreshData, showToast],

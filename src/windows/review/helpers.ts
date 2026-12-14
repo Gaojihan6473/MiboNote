@@ -281,7 +281,7 @@ export const STATUS_META: Record<BeaconStatus, StatusMeta> = {
     bg: "var(--status-failed-bg)",
     border: "var(--status-failed-border)",
     hollowDot: true,
-    hint: "已在废纸篓中，30 天内随时可捡回草稿",
+    hint: "已在废纸篓中，30 天内随时可恢复到草稿",
   },
 };
 

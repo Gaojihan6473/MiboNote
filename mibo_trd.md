@@ -90,8 +90,8 @@ flowchart TB
 
 ### 2.1 窗口生命周期、零卡顿全局触发与透明渲染
 
-* **首次提示状态**由 `src/shared/useFirstHint.ts` 管理。按 capture、screenshot、group、page、star 分别写入 WebView 的 `localStorage`，键名以 `mibo.hint.` 开头（兼容读取历史 `querybeacon.hint.`），仅保存展示标记。存储不可用时退回当前 WebView 的内存集合。手动关闭和离开场景均不重置标记。
-* **耳片提示命中范围**使用 292 × 136 逻辑像素的透明窗口。原悬停入口保持不变，前端通过 `set_edge_hint_visible(visible: bool)` 通知 Rust，显示胶囊及点击交接期间将悬停保活范围沿水平中心线上下各 18px 延伸至窗口左缘，支持横移点击。单击后胶囊在 260ms 内收缩，完成后再挂载微钮并淡入图标。交接后最多保留 1.5 秒横移时间，进入微钮或离开热区时提前恢复原穿透范围。
+* **首次提示状态**由 `src/shared/useFirstHint.ts` 管理。按 capture、screenshot、group、page、star 分别写入 WebView 的 `localStorage`，键名以 `mibo.hint.` 开头（兼容读取历史 `querybeacon.hint.`），仅保存展示标记。存储不可用时退回当前 WebView 的内存集合。其中 `capture` 启用显式确认模式（`explicitDismissOnly`），仅在单击提示胶囊或收到双击右 `Alt` 派发的 `beacon:hotkey-capture` 时才持久化并永久消除，鼠标移离热区或点耳片仅临时隐藏。
+* **耳片提示命中范围**使用 292 × 136 逻辑像素的透明窗口。原悬停入口保持不变，前端通过 `set_edge_hint_visible(visible: bool)` 通知 Rust，显示胶囊及点击交接期间将悬停保活范围沿水平中心线上下各 28px 延伸至窗口左缘，支持横移点击。单击后胶囊在 260ms 内收缩，完成后再挂载微钮并淡入图标。交接后最多保留 1.5 秒横移时间，进入微钮或离开热区时提前恢复原穿透范围。
 
 * **启动与防主线程死锁：** Tauri 启动时先初始化 SQLite 并注册 `AppState`，进入事件循环后再创建预热 WebView（确保边缘与捕获窗首条 IPC 可读设置）。Windows WebView2 严禁在同步命令、托盘回调或 `run_on_main_thread` 中直接调用 `WebviewWindowBuilder::build()`，新建窗口一律经由 `async fn` + `tauri::async_runtime::spawn` 完成。
 * **桌面品牌**　Mibo Note 的开场、耳片和主面板共用 `MiboMark.tsx`、`dockMark.ts` 和主题变量。成功收回时由可见耳片响应 `beacon:capture-flash`，重复事件重启动画。Windows 主窗口与托盘通过 `shell_icon.rs` 共用透明底图标。按 SystemUsesLightTheme 选择墨黑或反白书页，收到主题变更事件时更新。EXE 和安装资源保留暖纸底，快捷方式使用 `mibo-inset-v5.ico`。应用 `productName`、可执行文件、标识、数据目录、凭据服务名与周度导出文件全面统一为 `Mibo Note` / `mibo-note.exe` / `com.mibo.note` / `mibo-note.db` / `Mibo Note` / `MiboNote-YYYY-Www.md`，并在首次升级启动时自动无损迁移历史 `QueryBeacon` 数据库、附件与凭据。[定稿和时间轴](docs/mibo-note/README.md)。

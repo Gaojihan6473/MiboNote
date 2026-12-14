@@ -138,7 +138,9 @@ export function EdgeWindow() {
   const paused = docked && edgeState.capturePaused;
   const isLit = docked && edgeState.visualState === "revealed" && edgeState.readyCount > 0 && !paused;
   const showDockAction = hovered && !dragging && !captureOpen;
-  const [showCaptureHint, dismissCaptureHint] = useFirstHint("capture", showDockAction);
+  const [showCaptureHint, dismissCaptureHint] = useFirstHint("capture", showDockAction, {
+    explicitDismissOnly: true,
+  });
   const [handoff, setHandoff] = useState<"idle" | "shrinking" | "grace">("idle");
   const showPanelButton = showDockAction && !showCaptureHint && handoff !== "shrinking";
   // 点击胶囊左侧后，留出横移到面板按钮的时间，不让原生穿透立即收走按钮。
@@ -162,14 +164,21 @@ export function EdgeWindow() {
     setHandoff(window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "grace" : "shrinking");
   };
 
-  useLayoutEffect(() => {
-    if (captureOpen) dismissCaptureHint();
-  }, [captureOpen, dismissCaptureHint]);
+  useEffect(() => {
+    let active = true;
+    const unlistenPromise = ipc.onHotkeyCapture(() => {
+      if (active) dismissCaptureHint();
+    });
+    return () => {
+      active = false;
+      void unlistenPromise.then((unlisten) => unlisten());
+    };
+  }, [dismissCaptureHint]);
   useLayoutEffect(() => {
     if (!keepHintArea) return;
-    void ipc.setEdgeHintVisible(true).catch(dismissCaptureHint);
+    void ipc.setEdgeHintVisible(true).catch(() => {});
     return () => { void ipc.setEdgeHintVisible(false).catch(() => {}); };
-  }, [keepHintArea, dismissCaptureHint]);
+  }, [keepHintArea]);
   const isPanelHovered = showPanelButton && panelHovered;
   const orbCount = isLit ? Math.min(3, Math.max(1, edgeState.readyCount)) : 0;
   const pulseActive = docked && flashing;

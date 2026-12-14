@@ -792,6 +792,9 @@ pub fn run() {
                     while hk_rx.recv().is_ok() {
                         let app_clone = hk_app.clone();
                         let _ = hk_app.run_on_main_thread(move || {
+                            if let Some(edge_win) = app_clone.get_webview_window("beacon-edge") {
+                                let _ = edge_win.emit("beacon:hotkey-capture", ());
+                            }
                             let state = app_clone.state::<AppState>();
                             trigger_capture(&app_clone, &state);
                         });

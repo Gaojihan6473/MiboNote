@@ -113,7 +113,7 @@ pub fn spawn_edge_probe(tx: SyncSender<EdgeProbeEvent>) {
                 let in_hint = EDGE_HINT_VISIBLE.load(Ordering::Acquire)
                     && px >= work.right - (crate::EDGE_WIN_LOGICAL_W * scale).round() as i32
                     && px <= keep_left
-                    && (py - anchor_y).abs() <= (18.0 * scale).round() as i32;
+                    && (py - anchor_y).abs() <= (28.0 * scale).round() as i32;
 
                 if !hovered && in_tab_enter {
                     hovered = true;

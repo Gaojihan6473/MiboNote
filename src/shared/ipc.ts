@@ -316,6 +316,9 @@ export const ipc = {
   onEdgeCaptureOpen: (handler: (open: boolean) => void): Promise<UnlistenFn> =>
     listen<boolean>("beacon:edge-capture-open", (e) => handler(e.payload)),
 
+  onHotkeyCapture: (handler: () => void): Promise<UnlistenFn> =>
+    listen<void>("beacon:hotkey-capture", () => handler()),
+
   onReviewSwitchTab: (handler: (tab: ReviewTab) => void): Promise<UnlistenFn> =>
     listen<ReviewTab>("beacon:review-tab", (e) => handler(e.payload)),
 

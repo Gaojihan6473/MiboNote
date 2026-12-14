@@ -4,7 +4,13 @@ type Hint = "capture" | "screenshot" | "group" | "page" | "star";
 const seen = new Set<Hint>();
 
 // 只保存是否展示过。存储不可用时，当前 WebView 内仍然只显示一次。
-export function useFirstHint(name: Hint, eligible: boolean) {
+// explicitDismissOnly 为 true 时，仅在显式调用 dismiss() 后才持久化并永久隐藏，离开场景只临时收起。
+export function useFirstHint(
+  name: Hint,
+  eligible: boolean,
+  options?: { explicitDismissOnly?: boolean },
+) {
+  const explicitDismissOnly = options?.explicitDismissOnly ?? false;
   const key = `mibo.hint.${name}`;
   const legacyKey = `querybeacon.hint.${name}`;
   const [state, setState] = useState(() => {
@@ -31,13 +37,18 @@ export function useFirstHint(name: Hint, eligible: boolean) {
   }, [markSeen]);
 
   useLayoutEffect(() => {
+    if (explicitDismissOnly) return;
     if (state === "waiting" && eligible) {
       markSeen();
       setState("visible");
     } else if (state === "visible" && !eligible) {
       setState("done");
     }
-  }, [markSeen, eligible, state]);
+  }, [explicitDismissOnly, markSeen, eligible, state]);
 
-  return [eligible && state === "visible", dismiss] as const;
+  const visible = explicitDismissOnly
+    ? eligible && state !== "done"
+    : eligible && state === "visible";
+
+  return [visible, dismiss] as const;
 }

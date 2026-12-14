@@ -455,6 +455,19 @@ async function run() {
         return rect.left >= 0 && hint.scrollWidth <= hint.clientWidth + 1 &&
           Math.abs(dock.getBoundingClientRect().left - rect.right - 10) < 1;
       })()`), { timeoutMs: 3000, label: "Alt hint alone sits 10px from dock" });
+      if (!DOCK_COMPOSITOR_STATE) {
+        // 移开悬停或仅点耳片打开捕获窗都不应永久消除「双击右 Alt」提示。
+        const persistedEarly = await edge.evalJson(`localStorage.getItem('mibo.hint.capture')`);
+        if (persistedEarly !== null) throw new Error("Alt hint persisted before click or right-Alt trigger");
+        await emitEdge("beacon:edge-hover", false);
+        await waitFor(() => edge.evalJson(`!document.querySelector('[data-hint="capture"]')`),
+          { timeoutMs: 2000, label: "Alt hint hides temporarily when hover leaves" });
+        await emitEdge("beacon:edge-capture-open", true);
+        await emitEdge("beacon:edge-capture-open", false);
+        await emitEdge("beacon:edge-hover", true);
+        await waitFor(() => edge.evalJson(`Boolean(document.querySelector('[data-hint="capture"]'))`),
+          { timeoutMs: 2000, label: "Alt hint returns on subsequent hover until clicked or right-Alt used" });
+      }
       const transition = await edge.evalJson(`(async () => {
         const hint = document.querySelector('[data-hint="capture"]');
         const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;

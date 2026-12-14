@@ -21,6 +21,7 @@
 
 **工作区实现** · 勾选只表示已有对应代码。验收与发布分开记录。
 
+- [x] 2026-12-14 全面切换包名与运行标识为 **Mibo Note**（`productName: Mibo Note`、`identifier: com.mibo.note`、`mibo-note.exe`、`mibo-note.db`、`Mibo Note` 凭据服务、`MiboNote-YYYY-Www.md` 周度导出与 `mibo.hint.*`），并新增首次启动[旧库 WAL 无损合并迁移与凭据兼容回写](src-tauri/src/lib.rs)。
 - [x] 2026-12-14 [开场字标配色](src/styles/global.css)最终按应用主题固定为墨黑和纯白，不采样屏幕。通过 `pnpm tsc --noEmit`、`pnpm build:desktop`、`pnpm test:smoke --screenshots=<目录> --dark-splash --dock-only` 和 `pnpm test:smoke --screenshots=<目录> --light-splash`（首次右 Alt 选区超时，同一构建完整重跑通过）。两主题均逐字检查颜色并用透明截图复核黑白底。
 - [x] 2026-12-14 [开场字标与投影](src/windows/SplashWindow.tsx)统一字重、收拢字距，投影随字标淡出和卡片缩小。两套主题的透明截图均已合成到纯黑和纯白底检查。
 - [x] 2026-12-14 完成九项[界面文案](mibo_prd.md)调整，覆盖记录框、首次引导、搜索、AI 线索、废纸篓、未分组卡片、使用统计和外部 AI 快捷键。保留草稿栏「14 天未动自然沉降至抽屉」，卡片标记改为「自动移入」。
@@ -30,10 +31,10 @@
 
 **交付验收** · 按 [开发门禁](AGENTS.md) 和 [TRD 第 5 节](mibo_trd.md) 核对同一交付提交。
 
-- [x] 前端类型检查与 Rust 格式、静态检查、单元测试通过（`pnpm tsc --noEmit`、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test` 51 通过 / 1 项讯飞实连忽略）
-- [x] 更新桌面 Release（`0.2.8`，SHA-256 `44BF19E85267068BC25233E8E3B32AFAA39C543AC7D9C319CDC0371927863BB5`）
-- [x] 构建 Windows 安装包 `QueryBeacon_0.2.8_x64-setup.exe`（SHA-256 `72FC1813E612668E45DF56F96332BB9B1B92EA7A16B9261A37187C0BE4C72CB7`），核验包内 EXE 版本 `0.2.8`（SHA-256 `20EF1E75CDA94058B6B63E2BFBE9701723E1B0452DC5504D2BEF2C873B851C55`，与 Release 仅差 3 字节 NSIS 打包标记）并通过完整真机冒烟
-- [x] 核对远端提交 `c3c1aab`、公开发布页 [v0.2.8](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.8)、匿名下载 SHA-256（`72fc1813e612668e45df56f96332bb9b1b92ea7a16b9261a37187c0be4c72cb7`）与 [README](README.md) 下载入口
+- [ ] 前端类型检查与 Rust 格式、静态检查、单元测试通过
+- [ ] 更新桌面 Release（`mibo-note.exe` `0.2.8`）与桌面快捷方式
+- [ ] 构建 Windows 安装包 `Mibo Note_0.2.8_x64-setup.exe`，核验包内 EXE 版本、SHA-256 并通过完整真机冒烟
+- [ ] 核对远端提交、公开发布页 [v0.2.8](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.8)、匿名下载 SHA-256 与 [README](README.md) 下载入口
 
 **产品观察** · 按 [PRD §4.2](mibo_prd.md#desktop-validation) 单独跟踪。起始日期与样本待记录，公开发布不代表观察完成。
 

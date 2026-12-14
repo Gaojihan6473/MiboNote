@@ -90,11 +90,11 @@ flowchart TB
 
 ### 2.1 窗口生命周期、零卡顿全局触发与透明渲染
 
-* **首次提示状态**由 `src/shared/useFirstHint.ts` 管理。按 capture、screenshot、group、page、star 分别写入 WebView 的 `localStorage`，键名以 `querybeacon.hint.` 开头，仅保存展示标记。存储不可用时退回当前 WebView 的内存集合。手动关闭和离开场景均不重置标记。
+* **首次提示状态**由 `src/shared/useFirstHint.ts` 管理。按 capture、screenshot、group、page、star 分别写入 WebView 的 `localStorage`，键名以 `mibo.hint.` 开头（兼容读取历史 `querybeacon.hint.`），仅保存展示标记。存储不可用时退回当前 WebView 的内存集合。手动关闭和离开场景均不重置标记。
 * **耳片提示命中范围**使用 292 × 136 逻辑像素的透明窗口。原悬停入口保持不变，前端通过 `set_edge_hint_visible(visible: bool)` 通知 Rust，显示胶囊及点击交接期间将悬停保活范围沿水平中心线上下各 18px 延伸至窗口左缘，支持横移点击。单击后胶囊在 260ms 内收缩，完成后再挂载微钮并淡入图标。交接后最多保留 1.5 秒横移时间，进入微钮或离开热区时提前恢复原穿透范围。
 
 * **启动与防主线程死锁：** Tauri 启动时先初始化 SQLite 并注册 `AppState`，进入事件循环后再创建预热 WebView（确保边缘与捕获窗首条 IPC 可读设置）。Windows WebView2 严禁在同步命令、托盘回调或 `run_on_main_thread` 中直接调用 `WebviewWindowBuilder::build()`，新建窗口一律经由 `async fn` + `tauri::async_runtime::spawn` 完成。
-* **桌面品牌**　Mibo Note 的开场、耳片和主面板共用 `MiboMark.tsx`、`dockMark.ts` 和主题变量。成功收回时由可见耳片响应 `beacon:capture-flash`，重复事件重启动画。Windows 主窗口与托盘通过 `shell_icon.rs` 共用透明底图标。按 SystemUsesLightTheme 选择墨黑或反白书页，收到主题变更事件时更新。EXE 和安装资源保留暖纸底，快捷方式使用 `mibo-inset-v5.ico`。保留 QueryBeacon 的 NSIS productName、EXE、应用标识、数据目录、凭据键和导出文件名。[定稿和时间轴](docs/mibo-note/README.md)。
+* **桌面品牌**　Mibo Note 的开场、耳片和主面板共用 `MiboMark.tsx`、`dockMark.ts` 和主题变量。成功收回时由可见耳片响应 `beacon:capture-flash`，重复事件重启动画。Windows 主窗口与托盘通过 `shell_icon.rs` 共用透明底图标。按 SystemUsesLightTheme 选择墨黑或反白书页，收到主题变更事件时更新。EXE 和安装资源保留暖纸底，快捷方式使用 `mibo-inset-v5.ico`。应用 `productName`、可执行文件、标识、数据目录、凭据服务名与周度导出文件全面统一为 `Mibo Note` / `mibo-note.exe` / `com.mibo.note` / `mibo-note.db` / `Mibo Note` / `MiboNote-YYYY-Www.md`，并在首次升级启动时自动无损迁移历史 `QueryBeacon` 数据库、附件与凭据。[定稿和时间轴](docs/mibo-note/README.md)。
 * **开场与停靠交接：** `beacon-splash` 的卡片和标志由同一 requestAnimationFrame 时钟驱动 2300ms，字标的八条路径按阅读顺序从中心调整间距，共用固定主题字色、反色柔边和整行投影。由 CSS 按应用主题选色，不读取屏幕像素。卡片附加阴影随缩小进度同步降低偏移、模糊、扩散距离和不透明度，最后仅保留静默停靠阴影。按工作区和实际锚点计算右边距与顶部位置，避免分数 DPI 下末帧平移透底，抵达右缘后以零起止速度收进半嵌位置。落点以 `beacon-edge` 的实际物理坐标计算，两窗共用标志路径、静默尺寸和颜色，并禁用各自的 DWM 系统显隐动画。`beacon-edge` 在隐藏时提交静默布局和主题，通过 `edge_dock_prepared` 应答。收到 `finish_splash` 后，在同一次主线程回调中经 Tauri 显示边缘窗并隐藏、关闭开场窗。可见性、鼠标穿透和禁止抢焦点统一由 Tauri/Tao 管理，确保首次悬停刷新窗口样式时沿用正确的可见状态。边缘窗绘制首帧后用常规过渡恢复实时状态。启动中主动捕获时，在主线程先完成一次交接，再聚焦输入窗。捕获期间不自动打开设置引导，避免抢焦点。系统减少动态效果、已隐身或启动异常走直接交接或原生超时兜底。
 * **首帧与主题：** 主面板创建时根据持久化外观设置初始化原生窗口和 WebView2 的画布底色，并将主题模式传给前端首帧。`applyTheme` 在切换主题 token 的一帧内暂停局部 CSS 过渡，使同一窗口内的各区同步改色，随后恢复交互过渡。主题选择串行写入，边缘与记录窗继续由主题事件更新。
 * **主面板窗口控制与设置浮层：** `beacon-review` 创建时默认尺寸 `980×640`（最小 `720×520`）、显式开启 `resizable`/`maximizable`/`minimizable`；顶栏最小化、最大化/还原及状态读取统一经由 Rust `#[tauri::command]`（`minimize_review_window` / `toggle_maximize_review_window` / `is_review_window_maximized`）与 `beacon:review-maximized` 事件同步收口至 `src/shared/ipc.ts`，不放宽前端 `capabilities/default.json` 权限；设置页以内嵌居中浮层模态卡形式挂载在主面板之上，不新建第 4 个常驻 WebView 亦不销毁底层阅读现场。
@@ -294,10 +294,10 @@ stateDiagram-v2
 
 ## 5. Windows 预发布交付
 
-* **本机开发同步：** 每次改动通过门禁后，结束旧 `querybeacon.exe` 进程再运行 `pnpm build:desktop`（即 `pnpm tauri build --no-bundle`）更新桌面快捷方式指向的 Release 可执行文件；**严禁裸跑 `cargo build --release`**。
+* **本机开发同步：** 每次改动通过门禁后，结束旧 `mibo-note.exe` 进程再运行 `pnpm build:desktop`（即 `pnpm tauri build --no-bundle`）更新桌面快捷方式指向的 Release 可执行文件；**严禁裸跑 `cargo build --release`**。
 * **安装包构建：** 向 GitHub 同步且应用代码或发布配置有变更时，确认远端目标分支包含本次提交，对齐 Git 标签、应用版本和安装包文件名，在 Windows 从该发布提交运行 `pnpm tauri build` 获取 x64 NSIS 安装包。
   * 若 Tauri 下载打包工具超时，通过 `gh` 获取对应版本官方 NSIS 工具和插件并核对 Tauri 源码校验值，经 `bundle.useLocalToolsDir` 复用 `src-tauri/target/.tauri/` 缓存后运行 `pnpm tauri bundle --bundles nsis`。
-* **包内校验与真机冒烟：** 从安装包提取 `querybeacon.exe`，核对 Windows 文件版本与 SHA-256 与本次 Release 一致；设置 `QB_SMOKE_EXE` 后在 Windows 交互桌面运行 `pnpm test:smoke`（隔离数据目录启动真实 Release，经 WebView2 CDP 断言无死锁、无白屏、零 Console/JS 异常，并覆盖真实 Windows 控件 L1 选区提取、预览移除及记录切换草稿回归）。
+* **包内校验与真机冒烟：** 从安装包提取 `mibo-note.exe`，核对 Windows 文件版本与 SHA-256 与本次 Release 一致；设置 `QB_SMOKE_EXE` 后在 Windows 交互桌面运行 `pnpm test:smoke`（隔离数据目录启动真实 Release，经 WebView2 CDP 断言无死锁、无白屏、零 Console/JS 异常，并覆盖真实 Windows 控件 L1 选区提取、预览移除及记录切换草稿回归）。
 * **开场交接验收：** 使用 `pnpm test:smoke --dock-only --dock-compositor=idle`、`lit` 或 `hovered`，在专用纯色背板上取样 Windows 合成后的右缘像素，检查交接前后轮廓宽度、底色、阴影和短暂空帧。交接后用真实鼠标移入、移出和再次移入，检查原生窗口持续可见且鼠标穿透正常切换。合成取样只记录数值和断言结果。可通过 `--screenshots` 单独保存隔离 WebView 的截图。`pnpm test:smoke --dock-only --capture-during-launch` 验证启动时唤起、跨交接焦点和回车保存落签。
 * **GitHub Release 发布与复核：** 使用 `gh` 创建对应标签预发布，上传安装包与 `SHA256SUMS.txt`；先核对远端附件 SHA-256 再公开发布；发布后复核匿名下载 SHA-256 与 [README.md](README.md) 下载入口。[项目发布页](https://github.com/Gaojihan6473/MiboNote/releases)
 

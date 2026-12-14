@@ -17,7 +17,7 @@
   - 静态检查：`cargo clippy --all-targets -- -D warnings`（零警告）
   - 单元测试：`cargo test`
 - **桌面快捷方式 Release 更新与真机冒烟（每次改动必执行）：**
-  - 用户日常通过桌面快捷方式（指向 `src-tauri/target/release/querybeacon.exe`）启动应用；**每次代码改动并通过门禁后，必须先结束旧 `querybeacon.exe` 进程再运行 `pnpm build:desktop`（即 `pnpm tauri build --no-bundle`）同步更新 Release 可执行文件**，**严禁裸跑 `cargo build --release`**（否则缺少生产资源协议，双击桌面快捷方式会报 `127.0.0.1 拒绝连接`）。
+  - 用户日常通过桌面快捷方式（指向 `src-tauri/target/release/mibo-note.exe`）启动应用；**每次代码改动并通过门禁后，必须先结束旧 `mibo-note.exe` 进程再运行 `pnpm build:desktop`（即 `pnpm tauri build --no-bundle`）同步更新 Release 可执行文件**，**严禁裸跑 `cargo build --release`**（否则缺少生产资源协议，双击桌面快捷方式会报 `127.0.0.1 拒绝连接`）。
   - **交付前真机冒烟门禁：** 涉及窗口生命周期、IPC 或核心 UI 改动时，`pnpm build:desktop` 后必须运行 `pnpm test:smoke`（隔离数据目录启动真实 Release 并经 WebView2 CDP 断言无死锁、无白屏、零 Console/JS 异常），全部通过后方可交付。
   - **记录详情回归**适用于改动记录切换、正文或批注编辑时。用[现有冒烟用例](scripts/smoke-desktop.mjs)覆盖「待批阅」和「全部记录」从左侧连续点选的路径，检查右侧恰好有一份正文和一份批注，内容均属于选中记录。覆盖点回以及编辑后立即切走，确认草稿写回原记录。断言失败时保留原操作路径，沿该路径定位。
   - 更新图标时，所有多分辨率 ICO 帧须统一由 ≥768px 完整母版导出并逐帧反解视觉验收，更新桌面快捷方式时须使用新版本 `.ico` 路径以绕过 Windows 图标缓存。

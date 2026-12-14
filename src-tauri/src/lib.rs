@@ -458,6 +458,17 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+const LEGACY_APP_ID: &str = "com.querybeacon.app";
+const LEGACY_DB_NAME: &str = "querybeacon.db";
+const DB_NAME: &str = "mibo-note.db";
+
+fn resolve_test_data_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("MIBO_NOTE_TEST_DATA_DIR")
+        .filter(|dir| !dir.is_empty())
+        .or_else(|| std::env::var_os("QUERYBEACON_TEST_DATA_DIR").filter(|dir| !dir.is_empty()))
+        .map(std::path::PathBuf::from)
+}
+
 /// 防止通过桌面快捷方式重复双击拉起多个实例（叠加托盘与全局键盘钩子）。
 /// 使用 Windows 内核级独占文件句柄（share_mode(0)）：零 unsafe、零新增依赖，
 /// 进程正常退出或异常强杀时均由操作系统自动释放锁，不会残留死锁。
@@ -465,13 +476,12 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 fn acquire_single_instance() -> Option<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
 
-    let lock_path = match std::env::var_os("QUERYBEACON_TEST_DATA_DIR") {
-        Some(dir) if !dir.is_empty() => {
-            let p = std::path::PathBuf::from(dir);
+    let lock_path = match resolve_test_data_dir() {
+        Some(p) => {
             let _ = std::fs::create_dir_all(&p);
-            p.join("querybeacon.single_instance.lock")
+            p.join("mibo-note.single_instance.lock")
         }
-        _ => std::env::temp_dir().join("querybeacon.single_instance.lock"),
+        None => std::env::temp_dir().join("mibo-note.single_instance.lock"),
     };
     std::fs::OpenOptions::new()
         .write(true)
@@ -619,30 +629,82 @@ fn show_dock_after_splash(app: AppHandle) {
     });
 }
 
-fn prepare_app_state(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let (data_dir, db_path, default_export) = match std::env::var_os("QUERYBEACON_TEST_DATA_DIR") {
-        Some(dir) if !dir.is_empty() => {
-            let root = std::path::PathBuf::from(dir);
-            (
-                root.clone(),
-                root.join("querybeacon.db"),
-                root.join("export").to_string_lossy().into_owned(),
-            )
+fn copy_dir_missing(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_missing(&src_path, &dst_path)?;
+        } else if !dst_path.exists() {
+            std::fs::copy(&src_path, &dst_path)?;
         }
-        _ => {
+    }
+    Ok(())
+}
+
+/// 首次升级至 Mibo Note 独立数据目录时，若新库尚不存在且旧版 QueryBeacon 数据存在，
+/// 通过 `VACUUM INTO` 无损合并 WAL 事务到新库并复制 `attachments/`，旧目录保留作备份。
+fn migrate_legacy_data_if_needed(
+    new_data_dir: &std::path::Path,
+    new_db_path: &std::path::Path,
+    legacy_data_dir: &std::path::Path,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    if new_db_path.exists() {
+        return Ok(false);
+    }
+    let legacy_db = legacy_data_dir.join(LEGACY_DB_NAME);
+    if !legacy_db.exists() {
+        return Ok(false);
+    }
+
+    std::fs::create_dir_all(new_data_dir)?;
+    let tmp_db = new_data_dir.join(format!("{DB_NAME}.migrating"));
+    if tmp_db.exists() {
+        let _ = std::fs::remove_file(&tmp_db);
+    }
+    let conn = rusqlite::Connection::open(&legacy_db)?;
+    conn.execute("VACUUM INTO ?1", [tmp_db.to_string_lossy().as_ref()])?;
+    drop(conn);
+    std::fs::rename(&tmp_db, new_db_path)?;
+
+    let legacy_attachments = legacy_data_dir.join("attachments");
+    if legacy_attachments.is_dir() {
+        copy_dir_missing(&legacy_attachments, &new_data_dir.join("attachments"))?;
+    }
+    Ok(true)
+}
+
+fn prepare_app_state(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let (data_dir, db_path, default_export) = match resolve_test_data_dir() {
+        Some(root) => (
+            root.clone(),
+            root.join(DB_NAME),
+            root.join("export").to_string_lossy().into_owned(),
+        ),
+        None => {
             let app_data = app.path().app_data_dir()?;
+            let db_path = app_data.join(DB_NAME);
+            if let Some(legacy_dir) = app_data.parent().map(|parent| parent.join(LEGACY_APP_ID)) {
+                match migrate_legacy_data_if_needed(&app_data, &db_path, &legacy_dir) {
+                    Ok(true) => tracing::info!(
+                        "Migrated legacy QueryBeacon database and attachments into Mibo Note data directory"
+                    ),
+                    Ok(false) => {}
+                    Err(err) => tracing::warn!(
+                        "Legacy QueryBeacon data migration skipped due to error: {err}"
+                    ),
+                }
+            }
             let default_export = app
                 .path()
                 .document_dir()
                 .unwrap_or_else(|_| app_data.clone())
-                .join("QueryBeacon")
+                .join("Mibo Note")
                 .to_string_lossy()
                 .into_owned();
-            (
-                app_data.clone(),
-                app_data.join("querybeacon.db"),
-                default_export,
-            )
+            (app_data, db_path, default_export)
         }
     };
 
@@ -682,7 +744,7 @@ pub fn run() {
         .init();
 
     let Some(_instance_guard) = acquire_single_instance() else {
-        tracing::info!("QueryBeacon 已在后台运行，跳过重复实例启动");
+        tracing::info!("Mibo Note 已在后台运行，跳过重复实例启动");
         return;
     };
 
@@ -771,7 +833,7 @@ pub fn run() {
             });
 
             tracing::info!(
-                "QueryBeacon v0.1 已启动就绪：双击右 Alt 或点击主屏右缘停靠小块即可吹出气泡，双态均支持自由拖动，展开后 10 秒无操作自动收起"
+                "Mibo Note 已启动就绪：双击右 Alt 或点击主屏右缘停靠小块即可吹出气泡，双态均支持自由拖动，展开后 10 秒无操作自动收起"
             );
 
             Ok(())
@@ -863,11 +925,62 @@ pub fn run() {
         Ok(app) => {
             // Tauri creates the configured WebViews before running the setup hook.
             if let Err(err) = prepare_app_state(app.handle()) {
-                tracing::error!("QueryBeacon state initialization failed: {err}");
+                tracing::error!("Mibo Note state initialization failed: {err}");
                 return;
             }
             app.run(|_, _| {});
         }
         Err(err) => tracing::error!("Tauri application failed: {err}"),
+    }
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    #[test]
+    fn migrates_legacy_wal_database_and_attachments_without_deleting_source() {
+        let root = std::env::temp_dir().join(format!("mibo_legacy_mig_{}", uuid::Uuid::new_v4()));
+        let legacy_dir = root.join(LEGACY_APP_ID);
+        let new_dir = root.join("com.mibo.note");
+        std::fs::create_dir_all(legacy_dir.join("attachments")).expect("create legacy dirs");
+
+        let legacy_db = legacy_dir.join(LEGACY_DB_NAME);
+        {
+            let conn = rusqlite::Connection::open(&legacy_db).expect("open legacy db");
+            conn.pragma_update(None, "journal_mode", "WAL")
+                .expect("enable WAL");
+            conn.execute_batch(
+                "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+                 INSERT INTO notes (body) VALUES ('kept in wal');",
+            )
+            .expect("seed legacy db");
+            // 保留打开状态下的 WAL 事务直接落盘，验证 VACUUM INTO 能完整合入
+        }
+        std::fs::write(legacy_dir.join("attachments").join("a.jpg"), b"img-bytes")
+            .expect("seed attachment");
+
+        let new_db = new_dir.join(DB_NAME);
+        let migrated =
+            migrate_legacy_data_if_needed(&new_dir, &new_db, &legacy_dir).expect("run migration");
+        assert!(migrated);
+        assert!(legacy_db.exists(), "legacy source db must stay intact");
+
+        let conn = rusqlite::Connection::open(&new_db).expect("open migrated db");
+        let body: String = conn
+            .query_row("SELECT body FROM notes WHERE id = 1", [], |row| row.get(0))
+            .expect("read migrated row");
+        assert_eq!(body, "kept in wal");
+        assert_eq!(
+            std::fs::read(new_dir.join("attachments").join("a.jpg")).expect("read attachment"),
+            b"img-bytes"
+        );
+
+        // 二次调用应直接跳过，不覆写新库
+        let migrated_again = migrate_legacy_data_if_needed(&new_dir, &new_db, &legacy_dir)
+            .expect("skip second migration");
+        assert!(!migrated_again);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

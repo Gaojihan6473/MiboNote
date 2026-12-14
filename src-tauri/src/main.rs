@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    querybeacon_lib::run();
+    mibo_note_lib::run();
 }

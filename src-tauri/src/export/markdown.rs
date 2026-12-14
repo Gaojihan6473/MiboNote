@@ -81,14 +81,14 @@ impl NoteExporter for MarkdownExporter {
                 Ok(target)
             }
             ExportMode::WeeklyAppend => {
-                let filename = format!("QueryBeacon-{}.md", dt.format("%G-W%V"));
+                let filename = format!("MiboNote-{}.md", dt.format("%G-W%V"));
                 let target = export_dir.join(filename);
                 let section = render_weekly_section(card, dt, exported_image.as_deref());
                 let mut existing = if target.exists() {
                     fs::read_to_string(&target)?
                 } else {
                     format!(
-                        "---\ntype: querybeacon_weekly\nweek: \"{}\"\n---\n\n# 认知信标周度沉淀 ({})\n\n",
+                        "---\ntype: mibo_note_weekly\nweek: \"{}\"\n---\n\n# Mibo Note 周度沉淀 ({})\n\n",
                         dt.format("%G-W%V"),
                         dt.format("%G-W%V")
                     )
@@ -106,7 +106,7 @@ impl NoteExporter for MarkdownExporter {
 
 fn atomic_write(target: &Path, data: &[u8]) -> Result<(), ExportError> {
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
-    let tmp_name = format!(".qb-{}.tmp", uuid::Uuid::new_v4());
+    let tmp_name = format!(".mibo-{}.tmp", uuid::Uuid::new_v4());
     let tmp_path = parent.join(tmp_name);
 
     {
@@ -147,7 +147,7 @@ fn render_single_markdown(
     exported_image: Option<&str>,
 ) -> String {
     let tags_yaml = if card.topic_tags.is_empty() {
-        "[\"querybeacon\"]".to_string()
+        "[\"mibo-note\"]".to_string()
     } else {
         let items: Vec<String> = card
             .topic_tags

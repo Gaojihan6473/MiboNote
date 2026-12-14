@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "QueryBeacon",
+  "productName": "Mibo Note",
   "version": "0.2.8",
-  "identifier": "com.querybeacon.app",
+  "identifier": "com.mibo.note",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://127.0.0.1:1420",

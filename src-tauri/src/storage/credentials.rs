@@ -2,7 +2,8 @@ use crate::models::{ApiKeyStatus, VoiceCredentialStatus};
 use keyring::Entry;
 use thiserror::Error;
 
-const SERVICE_NAME: &str = "QueryBeacon";
+const SERVICE_NAME: &str = "Mibo Note";
+const LEGACY_SERVICE_NAME: &str = "QueryBeacon";
 const ACCOUNT_NAME: &str = "llm_api_key";
 const VOICE_API_KEY_ACCOUNT: &str = "voice_xfyun_api_key";
 const VOICE_API_SECRET_ACCOUNT: &str = "voice_xfyun_api_secret";
@@ -15,36 +16,20 @@ pub enum CredentialError {
 
 pub fn save_api_key(api_key: &str) -> Result<ApiKeyStatus, CredentialError> {
     let trimmed = api_key.trim();
-    let entry = Entry::new(SERVICE_NAME, ACCOUNT_NAME)?;
-    entry.set_password(trimmed)?;
+    save_named_secret(ACCOUNT_NAME, trimmed)?;
     Ok(status_from_secret(Some(trimmed)))
 }
 
 pub fn load_api_key() -> Result<Option<String>, CredentialError> {
-    let entry = Entry::new(SERVICE_NAME, ACCOUNT_NAME)?;
-    match entry.get_password() {
-        Ok(secret) => {
-            let trimmed = secret.trim().to_string();
-            if trimmed.is_empty() {
-                Ok(None)
-            } else {
-                Ok(Some(trimmed))
-            }
-        }
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(err) => Err(CredentialError::Keyring(err)),
-    }
+    load_named_secret(ACCOUNT_NAME)
 }
 
 pub fn delete_api_key() -> Result<ApiKeyStatus, CredentialError> {
-    let entry = Entry::new(SERVICE_NAME, ACCOUNT_NAME)?;
-    match entry.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(ApiKeyStatus {
-            configured: false,
-            masked_tail: None,
-        }),
-        Err(err) => Err(CredentialError::Keyring(err)),
-    }
+    delete_named_secret(ACCOUNT_NAME)?;
+    Ok(ApiKeyStatus {
+        configured: false,
+        masked_tail: None,
+    })
 }
 
 pub fn get_api_key_status() -> Result<ApiKeyStatus, CredentialError> {
@@ -52,8 +37,8 @@ pub fn get_api_key_status() -> Result<ApiKeyStatus, CredentialError> {
     Ok(status_from_secret(secret.as_deref()))
 }
 
-fn load_named_secret(account: &str) -> Result<Option<String>, CredentialError> {
-    let entry = Entry::new(SERVICE_NAME, account)?;
+fn read_entry(service: &str, account: &str) -> Result<Option<String>, CredentialError> {
+    let entry = Entry::new(service, account)?;
     match entry.get_password() {
         Ok(secret) => {
             let trimmed = secret.trim().to_string();
@@ -66,6 +51,17 @@ fn load_named_secret(account: &str) -> Result<Option<String>, CredentialError> {
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(err) => Err(CredentialError::Keyring(err)),
     }
+}
+
+fn load_named_secret(account: &str) -> Result<Option<String>, CredentialError> {
+    if let Some(secret) = read_entry(SERVICE_NAME, account)? {
+        return Ok(Some(secret));
+    }
+    if let Some(legacy_secret) = read_entry(LEGACY_SERVICE_NAME, account)? {
+        let _ = save_named_secret(account, &legacy_secret);
+        return Ok(Some(legacy_secret));
+    }
+    Ok(None)
 }
 
 fn save_named_secret(account: &str, value: &str) -> Result<(), CredentialError> {
@@ -75,11 +71,14 @@ fn save_named_secret(account: &str, value: &str) -> Result<(), CredentialError> 
 }
 
 fn delete_named_secret(account: &str) -> Result<(), CredentialError> {
-    let entry = Entry::new(SERVICE_NAME, account)?;
-    match entry.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(err) => Err(CredentialError::Keyring(err)),
+    for service in [SERVICE_NAME, LEGACY_SERVICE_NAME] {
+        let entry = Entry::new(service, account)?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => {}
+            Err(err) => return Err(CredentialError::Keyring(err)),
+        }
     }
+    Ok(())
 }
 
 pub fn save_voice_credentials(

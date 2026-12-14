@@ -55,13 +55,13 @@ public static class CaptureFixtureInput {
 '@
 
 $window = New-Object System.Windows.Window
-$window.Title = 'QueryBeacon native selection fixture'
+$window.Title = 'Mibo Note native selection fixture'
 $window.Width = 440
 $window.Height = 160
 $window.WindowStartupLocation = 'CenterScreen'
 $editor = New-Object System.Windows.Controls.TextBox
 $editor.FontSize = 18
-$editor.Text = 'QueryBeacon native selection 49037'
+$editor.Text = 'Mibo Note native selection 49037'
 $editor.Add_PreviewKeyDown({
     param($sender, $eventArgs)
     # A failed UIA read should never copy this fixture over the user's clipboard.

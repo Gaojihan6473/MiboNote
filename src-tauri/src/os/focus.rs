@@ -27,7 +27,7 @@ pub fn current_prev_hwnd_raw() -> isize {
     PREV_HWND.load(Ordering::Acquire)
 }
 
-/// 判断当前系统前台窗口是否属于 QueryBeacon 自身进程。
+/// 判断当前系统前台窗口是否属于 Mibo Note 自身进程。
 #[cfg(windows)]
 pub fn is_foreground_current_process() -> bool {
     use windows::Win32::System::Threading::GetCurrentProcessId;

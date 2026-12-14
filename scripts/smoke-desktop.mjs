@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 const ROOT = process.cwd();
 const EXE_PATH = process.env.QB_SMOKE_EXE
   ? path.resolve(process.env.QB_SMOKE_EXE)
-  : path.join(ROOT, "src-tauri", "target", "release", "querybeacon.exe");
+  : path.join(ROOT, "src-tauri", "target", "release", "mibo-note.exe");
 const CDP_PORT = Number(process.env.QB_SMOKE_PORT || 19222);
 
 function parseScreenshotDir() {
@@ -199,7 +199,7 @@ async function run() {
   let compositorFixture;
   const sessions = [];
   const allErrors = [];
-  const dbPath = path.join(tmpDir, "querybeacon.db");
+  const dbPath = path.join(tmpDir, "mibo-note.db");
   const staleDraftText = "14 天前未动待沉降草稿";
 
   const launchApp = (browserArgs = `--remote-debugging-port=${CDP_PORT}`) => spawn(EXE_PATH, [], {
@@ -207,7 +207,7 @@ async function run() {
     stdio: "ignore",
     env: {
       ...process.env,
-      QUERYBEACON_TEST_DATA_DIR: tmpDir,
+      MIBO_NOTE_TEST_DATA_DIR: tmpDir,
       WEBVIEW2_USER_DATA_FOLDER: webviewDir,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: browserArgs,
     },
@@ -322,7 +322,7 @@ async function run() {
         const elapsed = await splash.evalJson(`Number(document.querySelector('.qb-splash').dataset.elapsed)`);
         await edge.evalJson(`window.__TAURI_INTERNALS__.invoke("open_capture_from_edge")`);
         await waitFor(() => capture.evalJson(`Boolean(document.querySelector('.qb-bubble-open')) &&
-          document.getElementById('capture-selection-preview')?.textContent.includes('QueryBeacon native selection 49037')`),
+          document.getElementById('capture-selection-preview')?.textContent.includes('Mibo Note native selection 49037')`),
           { intervalMs: 20, timeoutMs: 2000, label: "capture during launch" });
         if (Date.now() - started >= 2300 - elapsed) throw new Error("Capture waited for intro");
         await waitFor(() => edge.evalJson(`Boolean(document.querySelector('[data-docked="true"]'))`),
@@ -472,7 +472,7 @@ async function run() {
       })()`);
       if (!transition) throw new Error("Alt hint did not transition exclusively to the panel button");
       await waitFor(() => edge.evalJson(`!document.querySelector('[data-hint="capture"]') &&
-        localStorage.getItem('querybeacon.hint.capture') === '1'`),
+        localStorage.getItem('mibo.hint.capture') === '1'`),
         { timeoutMs: 2000, label: "click dismisses Alt hint" });
     }
 
@@ -743,7 +743,7 @@ async function run() {
           return {
             phase: document.querySelector('.qb-bubble-shell')?.className,
             selectionToggle: Boolean(document.querySelector('button[aria-controls="capture-selection-preview"]')),
-            hasFixtureText: preview?.textContent.includes('QueryBeacon native selection 49037') ?? false,
+            hasFixtureText: preview?.textContent.includes('Mibo Note native selection 49037') ?? false,
           };
         })()`);
         return state.phase?.includes('qb-bubble-open') && state.selectionToggle && state.hasFixtureText;
@@ -858,7 +858,7 @@ async function run() {
             const camera = document.querySelector('button[aria-label="附带当前画面"]');
             return {
               left: close?.parentElement.offsetLeft ?? null,
-              fixtureSource: close?.parentElement.textContent.includes("本地来源 · QueryBeacon") ?? false,
+              fixtureSource: close?.parentElement.textContent.includes("本地来源 · Mibo Note") ?? false,
               compactCamera: camera?.textContent.trim() === "",
               selection: Boolean(document.querySelector('button[aria-controls="capture-selection-preview"]')),
             };
@@ -875,7 +875,7 @@ async function run() {
           const close = document.querySelector('button[aria-label="移除本地来源"]');
           const image = document.querySelector('button[aria-controls="capture-image-preview"]');
           if (!close || !image) return false;
-          return close.parentElement.textContent.includes("本地来源 · QueryBeacon") &&
+          return close.parentElement.textContent.includes("本地来源 · Mibo Note") &&
             close.parentElement.offsetLeft === ${originalSourceLeft} &&
             image.textContent.trim() === "画面" &&
             image.getBoundingClientRect().left > close.getBoundingClientRect().right;

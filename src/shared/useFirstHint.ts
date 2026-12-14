@@ -5,11 +5,12 @@ const seen = new Set<Hint>();
 
 // 只保存是否展示过。存储不可用时，当前 WebView 内仍然只显示一次。
 export function useFirstHint(name: Hint, eligible: boolean) {
-  const key = `querybeacon.hint.${name}`;
+  const key = `mibo.hint.${name}`;
+  const legacyKey = `querybeacon.hint.${name}`;
   const [state, setState] = useState(() => {
     if (seen.has(name)) return "done";
     try {
-      if (localStorage.getItem(key)) return "done";
+      if (localStorage.getItem(key) || localStorage.getItem(legacyKey)) return "done";
     } catch {
       // WebView storage may be disabled.
     }

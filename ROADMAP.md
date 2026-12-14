@@ -32,10 +32,10 @@
 
 **交付验收** · 按 [开发门禁](AGENTS.md) 和 [TRD 第 5 节](mibo_trd.md) 核对同一交付提交。
 
-- [ ] 前端类型检查与 Rust 格式、静态检查、单元测试通过
-- [ ] 更新桌面 Release（`mibo-note.exe` `0.2.8`）
-- [ ] 构建 Windows 安装包 `Mibo.Note_0.2.8_x64-setup.exe`，核验包内 EXE 版本、SHA-256 并通过完整真机冒烟
-- [ ] 核对远端提交、公开发布页 [v0.2.8](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.8)、匿名下载 SHA-256 与 [README](README.md) 下载入口
+- [x] 前端类型检查与 Rust 格式、静态检查、单元测试通过（`pnpm tsc --noEmit`、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test` 52 通过 / 1 项讯飞实连忽略，含旧库 WAL 合并迁移单测）
+- [x] 更新桌面 Release（`mibo-note.exe` `0.2.8`，SHA-256 `CD9F3DAC2833F1FFF7EACEC0A489FA4EA85F617C04698B208DE7C96117E4CE9E`）与桌面快捷方式
+- [x] 构建 Windows 安装包 `Mibo.Note_0.2.8_x64-setup.exe`（本地产物 `Mibo Note_0.2.8_x64-setup.exe`，SHA-256 `97166625C536AD55AB30D8BC256FF5AA939312DF017421BE8B2C8843897C8584`），核验包内 `mibo-note.exe` 版本 `0.2.8` / 产品名 `Mibo Note`（SHA-256 `B79D6A3524A32D000AB027EBD799424D64C449F05F85B0D6F00B52EC83636D56`，与 Release 仅差 3 字节 NSIS 打包标记）并通过完整真机冒烟
+- [x] 核对远端提交 `4a6442d`、公开发布页 [v0.2.8](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.8)、匿名下载 SHA-256（`97166625c536ad55ab30d8bc256ff5aa939312df017421be8b2c8843897c8584`）与 [README](README.md) 下载入口
 
 **产品观察** · 按 [PRD §4.2](mibo_prd.md#desktop-validation) 单独跟踪。起始日期与样本待记录，公开发布不代表观察完成。
 

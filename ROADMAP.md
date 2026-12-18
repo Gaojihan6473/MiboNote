@@ -1,6 +1,6 @@
 # Mibo Note 版本路线与进度
 
-> **2026-12-18 更新** · 最新公开预发布版 [v0.2.9](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.9) · 当前工作区迭代 **v0.3.0（只读 CLI，待发布与实测对比）** · 同步观察 **v0.2.9 / v0.3.0**
+> **2026-12-18 更新** · 最新公开预发布版 [v0.3.0](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.3.0) · 当前观察 **v0.3.0（只读 CLI 实测对比与日常自用观察）** · 下一目标 **v0.4.0（待观察后立项）**
 
 当前优先验收桌面交互与本机只读 CLI，观察草稿沉降后能否可靠找回及外部读取是否省力。版本计划、任务进度和发布状态统一在这里维护。需求见 [PRD](mibo_prd.md)，实现约束见 [TRD](mibo_trd.md)，取舍原则见 [产品哲学](mibo_philosophy.md)。
 
@@ -10,7 +10,7 @@
 | :--- | :--- | :--- |
 | v0.1.x · 瞬时捕获 | 留下念头和现场，继续手头的事 | 已交付 |
 | v0.2.x · 留存与复用 | 在桌面端找回、补充、选取和带走材料 | 已交付（持续观察） |
-| v0.3.x · 开放与连接 | 授权本机助手或脚本按需读取材料 | 开发中（本机已验收） |
+| v0.3.x · 开放与连接 | 授权本机助手或脚本按需读取材料 | 已交付（持续观察） |
 | v0.4.x · 智能增强 | 忘记原词时找回材料，比较或折叠多条记录 | 待验证 |
 
 参考[语义化版本的初始开发阶段](https://semver.org/lang/zh-CN/)，Mibo Note 采用自己的 `v0.y.z` 约定。引入独立调用入口或改变主要工作方式时递增次版本 `y`，修订号 `z` 归零。同一工作流内的增量交付、兼容增强与修复递增 `z`。观察期不单独占用版本号。
@@ -28,11 +28,12 @@
 - [x] 2026-12-18 新增设置页首次 5 步稳态导览（`src/windows/review/SettingsTourOverlay.tsx`、`SettingsTabView.tsx`）：首次打开设置自动触发，柔暗遮罩同步抠亮右侧目标区与左侧对应菜单，底中固定精简横卡配极简双主题插图与直白短文案（覆盖提醒时间、AI 与语音、笔记导出、外部读取 CLI、快捷键），「上一页 / 下一页」坐标恒定不跳动，`Esc` 优先关闭导览并持久化记住；左栏「设置」标题右侧提供无框导览图标随时重看
 - [x] 2026-12-18 新增安全回归矩阵测试（`src-tauri/tests/mibo_cli.rs`）与真机冒烟用例（`scripts/smoke-desktop.mjs`），覆盖未授权拒绝、跨范围 ID/废纸篓拒绝、附件越界拦截、撤销即失效、中文路径、`--stdin`、WAL 并发桌面写入、空库/旧版库不兼容、零写入核验及设置页 5 步导览固定按钮坐标与 `Esc` 层级回归
 
-**本机验收** · 按 [开发门禁](AGENTS.md) 核对工作区产物（尚未构建公开安装包或推送 GitHub Release）。
+**交付验收** · 按 [开发门禁](AGENTS.md) 和 [TRD 第 5 节](mibo_trd.md) 核对同一交付提交 `bc859a0`。
 
 - [x] 前端类型检查与 Rust 格式、静态检查、单元与 CLI 集成测试通过（`pnpm tsc --noEmit`、`cargo fmt --all --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test` 59 通过 / 1 项讯飞实连忽略）
-- [x] 更新桌面 Release（`mibo-note.exe` `0.3.0`，SHA-256 `68E0E134A7076BACDBDBA6E65BB418082FBCF301DCAD46BE52C12A9712141A37`；同目录只读 CLI `mibo.exe` `0.3.0`，SHA-256 `C8894E15D1D3BF3C802543FDA6D34124CB0A8A6A40A2B0DE4091FC3313438D98`）并通过完整真机冒烟 `pnpm test:smoke`
-- [ ] 构建并验证 v0.3.0 Windows 安装包（`pnpm build:installer`，确认内置 `mibo.exe`）与公开发布页
+- [x] 更新桌面 Release（`mibo-note.exe` `0.3.0`，SHA-256 `F6663BE2023CC364D2AE1A974EC10BBCC28D0FFC2F4E5D88ACEA49CCE658B824`；同目录只读 CLI `mibo.exe` `0.3.0`，SHA-256 `D4EFDD55EF2EBD3E23258464E8CABE01D578501AD92A245EB1E50D067B50BB23`）
+- [x] 构建 Windows 安装包 `Mibo.Note_0.3.0_x64-setup.exe`（本地产物 `Mibo Note_0.3.0_x64-setup.exe`，SHA-256 `0FA07017A18EEF7AF63148D1E52C2AA1CEC1B40F3D5B9E66864BBBD745DFAEA4`），核验包内 `mibo-note.exe` 版本 `0.3.0` / 产品名 `Mibo Note`（SHA-256 `850358395AEC8717489A8AAFC997C03F43B66015F1B626113EC3975846FDB00F`，与 Release 仅差 3 字节 NSIS 打包标记）、内置 `mibo.exe` 版本 `0.3.0`（SHA-256 与 Release 一致），并经提取版 `mibo-note.exe` 通过完整真机冒烟 `pnpm test:smoke`
+- [x] 核对远端交付提交 `bc859a0`、标签 `v0.3.0`、公开发布页 [v0.3.0](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.3.0)（HTTP 200）、匿名下载 SHA-256（`0fa07017a18eef7af63148d1e52c2aa1cec1b40f3d5b9e66864bbbd745dfaea4`）与 [README](README.md) 下载入口
 - [ ] 对照手动路径，比较首次配置及重复任务的总耗时、搬运次数和误引
 
 **产品观察** · 按 [PRD §4.2](mibo_prd.md#desktop-validation) 单独跟踪。起始日期与样本待记录，公开发布不代表观察完成。
@@ -71,6 +72,7 @@
 
 | 版本 | 主要交付 |
 | :--- | :--- |
+| [v0.3.0](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.3.0) | 本机只读命令行 `mibo.exe`、设置浮层「外部读取」范围/字段授权与一键配置用户 `PATH`、设置页首次 5 步稳态导览及安全回归矩阵 |
 | [v0.2.9](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.9) | 跨分组纸页多选与底部实体纸夹托盘、事务化批量整理与撤销、统一按序批量复制（排除 AI 线索）及全流程体验修复 |
 | [v0.2.8](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.8) | 全面切换 Mibo Note 包名/标识与老数据自动迁移、捕获窗呼出提速、托盘修复、耳片动效与字标文案精修 |
 | [v0.2.7](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.7) | Mibo Note 品牌与启动动效、工作台检索/阅读与首次提示 |

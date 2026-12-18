@@ -1,13 +1,22 @@
 [package]
 name = "mibo-note"
-version = "0.2.9"
+version = "0.3.0"
 description = "Mibo Note（认知信标）- 发散型疑问捕获与异步消化工具"
 authors = ["Mibo Note"]
 edition = "2021"
+default-run = "mibo-note"
 
 [lib]
 name = "mibo_note_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "mibo-note"
+path = "src/main.rs"
+
+[[bin]]
+name = "mibo"
+path = "src/bin/mibo.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

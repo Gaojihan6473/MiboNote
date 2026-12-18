@@ -4,6 +4,8 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  CircleHelp,
+  Copy,
   FolderOpen,
   Keyboard,
   Loader2,
@@ -12,16 +14,22 @@ import {
   Settings as SettingsIcon,
   SlidersHorizontal,
   Sparkles,
+  Terminal,
   Trash2,
   X,
   Zap,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useFirstHint } from "../../shared/useFirstHint";
+import { SETTINGS_TOUR_STEPS, SettingsTourOverlay } from "./SettingsTourOverlay";
 import type {
   AiGenerateMode,
   ApiKeyStatus,
   AppSettings,
+  CliRegistrationStatus,
+  DrawerGroupItem,
   ExportMode,
+  ExternalReadSettings,
   LlmTestResult,
   RevealMode,
   TelemetrySummary,
@@ -37,7 +45,37 @@ import {
 } from "./helpers";
 import type { LlmModelAccess } from "./helpers";
 
-export type SettingsSection = "general" | "ai" | "export" | "shortcuts" | "stats";
+export type SettingsSection = "general" | "ai" | "export" | "external" | "shortcuts" | "stats";
+
+const DEFAULT_EXTERNAL_READ: ExternalReadSettings = {
+  enabled: false,
+  includeDrafts: true,
+  includeUnfiled: true,
+  allowedGroupIds: [],
+  allowTextAndNotes: true,
+  allowExcerptAndSource: true,
+  allowImages: false,
+  allowAiClues: false,
+};
+
+function normalizeExternalRead(raw?: ExternalReadSettings | null): ExternalReadSettings {
+  if (!raw) {
+    return { ...DEFAULT_EXTERNAL_READ, allowedGroupIds: [] };
+  }
+  const uniqueSortedIds = Array.from(
+    new Set(raw.allowedGroupIds.filter((id) => Number.isInteger(id) && id > 0)),
+  ).sort((a, b) => a - b);
+  return {
+    enabled: Boolean(raw.enabled),
+    includeDrafts: Boolean(raw.includeDrafts),
+    includeUnfiled: Boolean(raw.includeUnfiled),
+    allowedGroupIds: uniqueSortedIds,
+    allowTextAndNotes: Boolean(raw.allowTextAndNotes),
+    allowExcerptAndSource: Boolean(raw.allowExcerptAndSource),
+    allowImages: Boolean(raw.allowImages),
+    allowAiClues: Boolean(raw.allowAiClues),
+  };
+}
 
 const REVEAL_MODES: { value: RevealMode; label: string; hint: string }[] = [
   {
@@ -152,6 +190,7 @@ const NAV_GROUPS: {
       { id: "general", label: "常规与记录", icon: SlidersHorizontal },
       { id: "ai", label: "AI 与语音", icon: Sparkles },
       { id: "export", label: "笔记导出", icon: FolderOpen },
+      { id: "external", label: "外部读取", icon: Terminal },
     ],
   },
   {
@@ -180,6 +219,10 @@ const SECTION_META: Record<
     title: "笔记导出",
     desc: "设置「导出」本地 Markdown 笔记的保存位置与文件格式",
   },
+  external: {
+    title: "外部读取",
+    desc: "允许本机 AI 助手或脚本只读查看你选中的记录",
+  },
   shortcuts: {
     title: "快捷键",
     desc: "常用按键速查，不切窗口就能快速记下和回看想法",
@@ -202,6 +245,7 @@ interface SettingGridRowProps {
   desc?: string;
   isLast?: boolean;
   align?: "ctrl" | "top" | "center";
+  tourTarget?: string;
   children: ReactNode;
 }
 
@@ -210,12 +254,14 @@ function SettingGridRow({
   desc,
   isLast = false,
   align = "ctrl",
+  tourTarget,
   children,
 }: SettingGridRowProps) {
   const leftPad = align === "ctrl" ? "pt-[6px]" : align === "top" ? "pt-[2px]" : "";
   const rowAlign = align === "center" ? "items-center" : "items-start";
   return (
     <div
+      data-tour-target={tourTarget}
       className={`grid grid-cols-[164px_1fr] gap-6 py-5 ${rowAlign}`}
       style={isLast ? undefined : { borderBottom: "1px solid var(--border-hairline)" }}
     >
@@ -270,6 +316,7 @@ interface SettingsTabViewProps {
   appVersion?: string;
   themeMode: ThemeMode;
   settings: AppSettings | null;
+  drawerGroups: DrawerGroupItem[];
   apiKeyStatus: ApiKeyStatus;
   voiceCredentialStatus: VoiceCredentialStatus;
   telemetry: TelemetrySummary | null;
@@ -296,14 +343,19 @@ interface SettingsTabViewProps {
   onOpenExportDir: () => Promise<void>;
   onTriggerCaptureTest: () => Promise<void>;
   onRetryFailed: () => Promise<void>;
+  onGetCliStatus: () => Promise<CliRegistrationStatus>;
+  onRegisterCliInPath: () => Promise<CliRegistrationStatus>;
+  onUnregisterCliFromPath: () => Promise<CliRegistrationStatus>;
+  onCopyCliGuidance: () => Promise<void>;
 }
 
 export function SettingsTabView({
   initialSection = "general",
   autoExpandVoice = false,
-  appVersion = "0.2.3",
+  appVersion = "0.3.0",
   themeMode,
   settings,
+  drawerGroups,
   apiKeyStatus,
   voiceCredentialStatus,
   telemetry,
@@ -318,6 +370,10 @@ export function SettingsTabView({
   onOpenExportDir,
   onTriggerCaptureTest,
   onRetryFailed,
+  onGetCliStatus,
+  onRegisterCliInPath,
+  onUnregisterCliFromPath,
+  onCopyCliGuidance,
 }: SettingsTabViewProps) {
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [draft, setDraft] = useState<AppSettings | null>(settings);
@@ -340,6 +396,68 @@ export function SettingsTabView({
   const [testResult, setTestResult] = useState<LlmTestResult | null>(null);
   const [testingVoice, setTestingVoice] = useState(false);
   const [voiceTestResult, setVoiceTestResult] = useState<LlmTestResult | null>(null);
+  const [cliStatus, setCliStatus] = useState<CliRegistrationStatus | null>(null);
+  const [cliBusy, setCliBusy] = useState(false);
+  const [cliFeedback, setCliFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+  const [guidanceCopied, setGuidanceCopied] = useState(false);
+  const guidanceCopiedTimer = useRef<number | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const [showFirstTour, dismissFirstTour] = useFirstHint(
+    "settingsTour",
+    draft !== null && initialSection === "general",
+    { explicitDismissOnly: true },
+  );
+  const [manualTourOpen, setManualTourOpen] = useState(false);
+  const [tourStep, setTourStep] = useState(0);
+  const tourOpen = showFirstTour || manualTourOpen;
+
+  const handleCloseTour = useCallback(() => {
+    dismissFirstTour();
+    setManualTourOpen(false);
+  }, [dismissFirstTour]);
+
+  const handleOpenTourManually = useCallback(() => {
+    if (tourOpen) {
+      handleCloseTour();
+      return;
+    }
+    setTourStep(0);
+    setManualTourOpen(true);
+  }, [handleCloseTour, tourOpen]);
+
+  // 设置弹窗唯一键盘入口：导览开启时优先响应 Esc / 左右翻页，否则 Esc 关闭设置
+  useEffect(() => {
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (tourOpen) {
+          handleCloseTour();
+        } else {
+          onClose();
+        }
+        return;
+      }
+      if (!tourOpen) return;
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        if (tourStep >= SETTINGS_TOUR_STEPS.length - 1) {
+          handleCloseTour();
+        } else {
+          setTourStep((prev) => prev + 1);
+        }
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        if (tourStep > 0) {
+          setTourStep((prev) => prev - 1);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleCloseTour, onClose, tourOpen, tourStep]);
 
   const initializedRef = useRef(false);
 
@@ -376,6 +494,36 @@ export function SettingsTabView({
   useEffect(() => {
     setSection(initialSection);
   }, [initialSection]);
+
+  useEffect(() => {
+    if (section !== "external") return;
+    let active = true;
+    void onGetCliStatus()
+      .then((status) => {
+        if (active) setCliStatus(status);
+      })
+      .catch(() => {
+        if (active) {
+          setCliStatus({
+            cliAvailable: false,
+            registeredInPath: false,
+            cliPath: null,
+            cliDir: null,
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [onGetCliStatus, section]);
+
+  useEffect(() => {
+    return () => {
+      if (guidanceCopiedTimer.current !== null) {
+        window.clearTimeout(guidanceCopiedTimer.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (autoExpandVoice) {
@@ -427,7 +575,9 @@ export function SettingsTabView({
       draft.escapeTargetUrl.trim() !== settings.escapeTargetUrl.trim() ||
       (draft.voiceAppId ?? "").trim() !== (settings.voiceAppId ?? "").trim() ||
       draft.exportDir.trim() !== settings.exportDir.trim() ||
-      draft.exportMode !== settings.exportMode
+      draft.exportMode !== settings.exportMode ||
+      JSON.stringify(normalizeExternalRead(draft.externalRead)) !==
+        JSON.stringify(normalizeExternalRead(settings.externalRead))
     );
   }, [
     apiKeyInput,
@@ -453,6 +603,7 @@ export function SettingsTabView({
         escapeTargetUrl: draft.escapeTargetUrl.trim(),
         privacyBlacklistApps: parseCommaList(blacklistAppsText),
         privacyBlacklistTitles: parseCommaList(blacklistTitlesText),
+        externalRead: normalizeExternalRead(draft.externalRead),
       };
       const ok = await onSaveAll(next, apiKeyInput.trim(), {
         apiKey: voiceApiKeyInput.trim(),
@@ -506,6 +657,55 @@ export function SettingsTabView({
       if (version === voiceTestVersion.current) setVoiceTestResult({ ok: false, latencyMs: 0, message: `测试异常：${String(err)}` });
     } finally {
       if (version === voiceTestVersion.current) setTestingVoice(false);
+    }
+  };
+
+  const handleToggleCliPath = async () => {
+    if (cliBusy || !cliStatus?.cliAvailable) return;
+    setCliBusy(true);
+    setCliFeedback(null);
+    try {
+      const next = cliStatus.registeredInPath
+        ? await onUnregisterCliFromPath()
+        : await onRegisterCliInPath();
+      setCliStatus(next);
+      setCliFeedback({
+        ok: true,
+        message: next.registeredInPath
+          ? "已添加到系统命令，新打开的终端或 AI 助手窗口即可直接使用 mibo"
+          : "已移出系统命令，当前用户 PATH 中不再包含 Mibo Note 目录",
+      });
+    } catch (err) {
+      setCliFeedback({
+        ok: false,
+        message: `操作失败：${String(err)}`,
+      });
+    } finally {
+      setCliBusy(false);
+    }
+  };
+
+  const handleCopyGuidance = async () => {
+    setCliFeedback(null);
+    try {
+      await onCopyCliGuidance();
+      setGuidanceCopied(true);
+      if (guidanceCopiedTimer.current !== null) {
+        window.clearTimeout(guidanceCopiedTimer.current);
+      }
+      guidanceCopiedTimer.current = window.setTimeout(() => {
+        setGuidanceCopied(false);
+        guidanceCopiedTimer.current = null;
+      }, 2200);
+      setCliFeedback({
+        ok: true,
+        message: "已复制，直接发送给本机 AI 助手即可自动完成配置",
+      });
+    } catch (err) {
+      setCliFeedback({
+        ok: false,
+        message: `复制失败：${String(err)}`,
+      });
     }
   };
 
@@ -620,6 +820,7 @@ export function SettingsTabView({
             title="提醒时间"
             desc="决定新草稿进入后右侧小块何时亮微光（点开查看具体草稿后自动熄灯）"
             align="ctrl"
+            tourTarget="reminder"
           >
             <div className="space-y-3">
               <div className="qb-seg w-full grid-cols-3" role="radiogroup" aria-label="提醒时间">
@@ -806,6 +1007,7 @@ export function SettingsTabView({
             title="AI 模型"
             desc="用于在后台梳理问题要点；密钥仅加密存在本机"
             align="ctrl"
+            tourTarget="ai-model"
           >
             <div className="space-y-3">
               <div className="grid grid-cols-[100px_1fr_1fr] gap-2">
@@ -1296,7 +1498,7 @@ export function SettingsTabView({
 
     if (section === "export") {
       return (
-        <>
+        <div data-tour-target="export-all">
           <SettingGridRow
             title="保存位置"
             desc="点「导出」后写入此文件夹，可直接选 Obsidian 笔记库"
@@ -1361,6 +1563,345 @@ export function SettingsTabView({
               })}
             </div>
           </SettingGridRow>
+        </div>
+      );
+    }
+
+    if (section === "external") {
+      const ext = normalizeExternalRead(draft.externalRead);
+      const updateExternal = (patch: Partial<ExternalReadSettings>) => {
+        setDraft({
+          ...draft,
+          externalRead: normalizeExternalRead({ ...ext, ...patch }),
+        });
+      };
+      const toggleAllowedGroup = (groupId: number) => {
+        const exists = ext.allowedGroupIds.includes(groupId);
+        const nextIds = exists
+          ? ext.allowedGroupIds.filter((id) => id !== groupId)
+          : [...ext.allowedGroupIds, groupId];
+        updateExternal({ allowedGroupIds: nextIds });
+      };
+      const allGroupIds = drawerGroups.map((group) => group.id);
+      const selectedGroupCount = allGroupIds.filter((id) =>
+        ext.allowedGroupIds.includes(id),
+      ).length;
+      const totalScopeCount = 2 + allGroupIds.length;
+      const selectedScopeCount =
+        (ext.includeDrafts ? 1 : 0) + (ext.includeUnfiled ? 1 : 0) + selectedGroupCount;
+      const allScopesSelected = selectedScopeCount === totalScopeCount;
+      const handleToggleAllScopes = () => {
+        if (allScopesSelected) {
+          updateExternal({
+            includeDrafts: false,
+            includeUnfiled: false,
+            allowedGroupIds: [],
+          });
+        } else {
+          updateExternal({
+            includeDrafts: true,
+            includeUnfiled: true,
+            allowedGroupIds: allGroupIds,
+          });
+        }
+      };
+
+      const renderScopeButton = (
+        key: string,
+        label: string,
+        checked: boolean,
+        onToggle: () => void,
+        dataAttr?: string,
+      ) => (
+        <button
+          key={key}
+          type="button"
+          role="checkbox"
+          aria-checked={checked}
+          data-external-scope={dataAttr}
+          disabled={!ext.enabled}
+          onClick={onToggle}
+          className="inline-flex h-[32px] cursor-pointer items-center gap-2 rounded-[8px] px-3 text-[12.5px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45"
+          style={{
+            backgroundColor: checked ? "var(--accent-beacon-bg)" : "var(--bg-subtle)",
+            border: checked
+              ? "1px solid var(--status-ready-border)"
+              : "1px solid var(--border-hairline)",
+            color: checked ? "var(--text-primary)" : "var(--text-secondary)",
+          }}
+        >
+          <span
+            aria-hidden="true"
+            className="flex h-3.5 w-3.5 items-center justify-center rounded-[4px]"
+            style={{
+              backgroundColor: checked ? "var(--accent-beacon)" : "transparent",
+              border: checked ? "1px solid var(--accent-beacon)" : "1px solid var(--border-float)",
+              color: "#ffffff",
+            }}
+          >
+            {checked && <Check size={10} strokeWidth={2.6} />}
+          </span>
+          <span className="truncate">{label}</span>
+        </button>
+      );
+
+      const contentOptions: {
+        key: string;
+        label: string;
+        desc: string;
+        checked: boolean;
+        onToggle: () => void;
+      }[] = [
+        {
+          key: "text",
+          label: "想法与批注",
+          desc: "你记下的正文和后来补充的批注",
+          checked: ext.allowTextAndNotes,
+          onToggle: () => updateExternal({ allowTextAndNotes: !ext.allowTextAndNotes }),
+        },
+        {
+          key: "excerpt",
+          label: "摘录与来源",
+          desc: "附带的划词摘录、应用名与网页来源",
+          checked: ext.allowExcerptAndSource,
+          onToggle: () => updateExternal({ allowExcerptAndSource: !ext.allowExcerptAndSource }),
+        },
+        {
+          key: "images",
+          label: "截图",
+          desc: "提供本机图片位置，支持看图的 AI 可直接查看",
+          checked: ext.allowImages,
+          onToggle: () => updateExternal({ allowImages: !ext.allowImages }),
+        },
+        {
+          key: "aiClues",
+          label: "AI 线索",
+          desc: "Mibo Note 生成的切入点、核心线索与多视角参考",
+          checked: ext.allowAiClues,
+          onToggle: () => updateExternal({ allowAiClues: !ext.allowAiClues }),
+        },
+      ];
+
+      return (
+        <>
+          <SettingGridRow
+            title="开启外部读取"
+            desc="默认关闭，随时可关停"
+            align="top"
+          >
+            <div className="space-y-2.5">
+              <div className="flex h-[32px] items-center justify-between gap-3">
+                <span className="text-[12.5px]" style={{ color: "var(--text-secondary)" }}>
+                  {ext.enabled
+                    ? "已开启，仅可查看下方勾选的内容"
+                    : "已关闭，外部程序无法读取你的记录"}
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={ext.enabled}
+                  aria-label="开启外部读取"
+                  data-external-read-switch="true"
+                  data-checked={ext.enabled}
+                  onClick={() => updateExternal({ enabled: !ext.enabled })}
+                  className="qb-switch"
+                  style={{
+                    backgroundColor: ext.enabled ? "var(--accent-beacon)" : "var(--border-float)",
+                  }}
+                />
+              </div>
+              <p
+                className="m-0 text-[11.5px] leading-[1.55]"
+                style={{ color: "var(--text-settings-muted)" }}
+              >
+                仅支持只读查看，不会修改、删除或标记已读。外部 AI 读取的内容可能会发往对应云端服务，关闭开关并保存即可立即停止访问。
+              </p>
+            </div>
+          </SettingGridRow>
+
+          <SettingGridRow
+            title="可读范围"
+            desc="未勾选的抽屉不会返回，废纸篓始终不可读"
+            align="top"
+          >
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className="text-[11.5px]"
+                  style={{ color: "var(--text-settings-muted)" }}
+                >
+                  已选 {selectedScopeCount} / {totalScopeCount} 项
+                </span>
+                <button
+                  type="button"
+                  data-external-scope-select-all="true"
+                  disabled={!ext.enabled}
+                  onClick={handleToggleAllScopes}
+                  className="cursor-pointer border-0 bg-transparent p-0 text-[12px] font-medium transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40"
+                  style={{ color: "var(--accent-beacon)" }}
+                >
+                  {allScopesSelected ? "取消全选" : "全选"}
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {renderScopeButton(
+                  "drafts",
+                  "桌上草稿",
+                  ext.includeDrafts,
+                  () => updateExternal({ includeDrafts: !ext.includeDrafts }),
+                  "drafts",
+                )}
+                {renderScopeButton(
+                  "unfiled",
+                  "未分组",
+                  ext.includeUnfiled,
+                  () => updateExternal({ includeUnfiled: !ext.includeUnfiled }),
+                  "unfiled",
+                )}
+                {drawerGroups.map((group) =>
+                  renderScopeButton(
+                    `group-${group.id}`,
+                    group.name,
+                    ext.allowedGroupIds.includes(group.id),
+                    () => toggleAllowedGroup(group.id),
+                    `group-${group.id}`,
+                  ),
+                )}
+              </div>
+              {!ext.enabled && (
+                <p
+                  className="m-0 text-[11.5px]"
+                  style={{ color: "var(--text-settings-muted)" }}
+                >
+                  开启「外部读取」后可勾选需要开放的草稿或抽屉
+                </p>
+              )}
+            </div>
+          </SettingGridRow>
+
+          <SettingGridRow
+            title="可读内容"
+            desc="未勾选的内容不会共享，AI 线索默认关闭"
+            align="top"
+          >
+            <div className="space-y-3 pt-[2px]">
+              {contentOptions.map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={opt.checked}
+                  data-external-field={opt.key}
+                  disabled={!ext.enabled}
+                  onClick={opt.onToggle}
+                  className="flex w-full cursor-pointer items-start gap-2.5 border-0 bg-transparent p-0 text-left disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="mt-[3px] flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px]"
+                    style={{
+                      backgroundColor: opt.checked ? "var(--accent-beacon)" : "transparent",
+                      border: opt.checked
+                        ? "1px solid var(--accent-beacon)"
+                        : "1px solid var(--border-float)",
+                      color: "#ffffff",
+                    }}
+                  >
+                    {opt.checked && <Check size={10} strokeWidth={2.6} />}
+                  </span>
+                  <span>
+                    <span
+                      className="block text-[13px] font-medium leading-[20px]"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      {opt.label}
+                    </span>
+                    <span
+                      className="mt-0.5 block text-[11.5px] leading-[1.5]"
+                      style={{ color: "var(--text-settings-muted)" }}
+                    >
+                      {opt.desc}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </SettingGridRow>
+
+          <SettingGridRow
+            title="命令行接入"
+            desc="让本机 AI 助手直接调用 mibo 命令"
+            isLast
+            align="top"
+            tourTarget="external-cli"
+          >
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={cliBusy || !cliStatus?.cliAvailable}
+                  onClick={() => void handleToggleCliPath()}
+                  className="qb-ctrl-btn h-[32px] px-3 text-[12px]"
+                >
+                  {cliBusy ? (
+                    <Loader2 size={12.5} className="animate-spin" style={{ color: "var(--accent-beacon)" }} />
+                  ) : (
+                    <Terminal size={12.5} style={{ color: "var(--accent-beacon)" }} />
+                  )}
+                  <span>
+                    {cliStatus?.registeredInPath ? "移出系统命令" : "添加到系统命令"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleCopyGuidance()}
+                  className="qb-ctrl-btn h-[32px] px-3 text-[12px]"
+                >
+                  {guidanceCopied ? (
+                    <Check size={12.5} style={{ color: "var(--accent-save)" }} />
+                  ) : (
+                    <Copy size={12.5} style={{ color: "var(--text-secondary)" }} />
+                  )}
+                  <span>{guidanceCopied ? "已复制引导说明" : "复制 AI 引导说明"}</span>
+                </button>
+              </div>
+
+              <div
+                className="text-[11.5px] leading-[1.55]"
+                style={{ color: "var(--text-settings-muted)" }}
+              >
+                {cliStatus === null ? (
+                  "正在检查本机 mibo 命令状态..."
+                ) : !cliStatus.cliAvailable ? (
+                  "当前目录未找到 mibo 命令程序，请通过桌面安装包安装或重新构建。"
+                ) : cliStatus.registeredInPath ? (
+                  <span>
+                    已添加到当前用户系统命令（<code className="qb-mono">mibo</code>），点「复制 AI 引导说明」后直接发给本机 AI 助手即可自动配置（新开的终端或 AI 窗口生效）。
+                  </span>
+                ) : (
+                  <span>
+                    先点「添加到系统命令」写入当前用户环境，再把「复制 AI 引导说明」直接发给 Antigravity、Claude Code 或 Cursor 即可自动记住并使用。
+                  </span>
+                )}
+              </div>
+
+              {cliFeedback && (
+                <div
+                  role="status"
+                  className="rounded-[7px] px-3 py-2 text-[12px] leading-[1.5]"
+                  style={{
+                    backgroundColor: cliFeedback.ok
+                      ? "var(--accent-save-bg)"
+                      : "var(--status-failed-bg)",
+                    color: cliFeedback.ok ? "var(--accent-save)" : "var(--accent-challenge)",
+                  }}
+                >
+                  {cliFeedback.message}
+                </div>
+              )}
+            </div>
+          </SettingGridRow>
         </>
       );
     }
@@ -1373,6 +1914,7 @@ export function SettingsTabView({
           desc={group.desc}
           isLast={groupIdx === SHORTCUT_GROUPS.length - 1}
           align="top"
+          tourTarget={groupIdx === 0 ? "shortcuts-capture" : undefined}
         >
           <div className="-mt-1 space-y-0.5">
             {group.items.map((item) => (
@@ -1633,11 +2175,16 @@ export function SettingsTabView({
       }}
       onClick={(e) => {
         if (e.target === e.currentTarget) {
-          onClose();
+          if (tourOpen) {
+            handleCloseTour();
+          } else {
+            onClose();
+          }
         }
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="设置"
@@ -1657,16 +2204,33 @@ export function SettingsTabView({
           }}
         >
           <div className="space-y-6">
-            <div className="flex items-center gap-2 px-2.5">
-              <span style={{ color: "var(--accent-beacon)" }}>
-                <SettingsIcon size={14} />
-              </span>
-              <span
-                className="text-[13.5px] font-semibold tracking-tight"
-                style={{ color: "var(--text-primary)" }}
+            <div className="flex items-center justify-between pl-2.5 pr-0.5">
+              <div className="flex items-center gap-2">
+                <span style={{ color: "var(--accent-beacon)" }}>
+                  <SettingsIcon size={14} />
+                </span>
+                <span
+                  className="text-[13.5px] font-semibold tracking-tight"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  设置
+                </span>
+              </div>
+              <button
+                type="button"
+                title="设置导览"
+                aria-label="设置导览"
+                aria-pressed={tourOpen}
+                data-settings-tour-trigger="true"
+                onClick={handleOpenTourManually}
+                className="qb-icon-btn h-[26px] w-[26px]"
+                style={{
+                  backgroundColor: tourOpen ? "var(--accent-beacon-bg)" : "transparent",
+                  color: tourOpen ? "var(--accent-beacon)" : "var(--text-settings-muted)",
+                }}
               >
-                设置
-              </span>
+                <CircleHelp size={14} strokeWidth={1.75} />
+              </button>
             </div>
 
             <nav className="space-y-5" aria-label="设置分组">
@@ -1685,6 +2249,7 @@ export function SettingsTabView({
                       <button
                         key={item.id}
                         type="button"
+                        data-tour-nav={item.id}
                         onClick={() => setSection(item.id)}
                         className="relative flex h-[34px] w-full cursor-pointer items-center gap-2.5 rounded-[8px] border-0 px-2.5 text-[12.5px] font-medium transition-colors"
                         style={{
@@ -1770,7 +2335,11 @@ export function SettingsTabView({
             </div>
           </div>
 
-          <div key={section} className="qb-scroll flex-1 overflow-y-auto px-8 py-1 pb-16 [scrollbar-gutter:stable]">
+          <div
+            ref={scrollRef}
+            key={section}
+            className={`qb-scroll flex-1 overflow-y-auto px-8 py-1 [scrollbar-gutter:stable] ${tourOpen ? "pb-[290px]" : "pb-16"}`}
+          >
             {renderRightContent()}
           </div>
 
@@ -1816,6 +2385,18 @@ export function SettingsTabView({
             </div>
           )}
         </div>
+
+        {tourOpen && draft !== null && (
+          <SettingsTourOverlay
+            dialogRef={dialogRef}
+            scrollRef={scrollRef}
+            currentSection={section}
+            stepIndex={tourStep}
+            onChangeStep={setTourStep}
+            onSyncSection={setSection}
+            onClose={handleCloseTour}
+          />
+        )}
       </div>
     </div>
   );

@@ -1,12 +1,14 @@
 {
   "name": "mibo-note",
   "private": true,
-  "version": "0.2.9",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:cli": "cargo build --release --manifest-path src-tauri/Cargo.toml --bin mibo",
     "build:desktop": "tauri build --no-bundle",
+    "build:installer": "tauri build --config src-tauri/tauri.bundle.conf.json",
     "test:smoke": "node scripts/smoke-desktop.mjs",
     "tauri": "tauri"
   },

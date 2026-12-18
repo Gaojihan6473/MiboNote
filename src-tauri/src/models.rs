@@ -342,6 +342,55 @@ fn default_daily_ai_limit() -> u32 {
     50
 }
 
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalReadSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub include_drafts: bool,
+    #[serde(default = "default_true")]
+    pub include_unfiled: bool,
+    #[serde(default)]
+    pub allowed_group_ids: Vec<i64>,
+    #[serde(default = "default_true")]
+    pub allow_text_and_notes: bool,
+    #[serde(default = "default_true")]
+    pub allow_excerpt_and_source: bool,
+    #[serde(default)]
+    pub allow_images: bool,
+    #[serde(default)]
+    pub allow_ai_clues: bool,
+}
+
+impl Default for ExternalReadSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            include_drafts: true,
+            include_unfiled: true,
+            allowed_group_ids: Vec::new(),
+            allow_text_and_notes: true,
+            allow_excerpt_and_source: true,
+            allow_images: false,
+            allow_ai_clues: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliRegistrationStatus {
+    pub cli_available: bool,
+    pub registered_in_path: bool,
+    pub cli_path: Option<String>,
+    pub cli_dir: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -370,6 +419,8 @@ pub struct AppSettings {
     pub edge_anchor_y_ratio: f64,
     #[serde(default)]
     pub voice_app_id: String,
+    #[serde(default)]
+    pub external_read: ExternalReadSettings,
 }
 
 impl AppSettings {
@@ -423,6 +474,7 @@ impl AppSettings {
             edge_hidden: false,
             edge_anchor_y_ratio: default_edge_anchor_y_ratio(),
             voice_app_id: String::new(),
+            external_read: ExternalReadSettings::default(),
         }
     }
 }

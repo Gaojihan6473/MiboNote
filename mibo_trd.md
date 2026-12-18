@@ -296,8 +296,8 @@ stateDiagram-v2
 
 ## 5. Windows 预发布交付
 
-* **本机开发同步：** 每次改动通过门禁后，结束旧 `mibo-note.exe` 进程再运行 `pnpm build:desktop`（即 `pnpm tauri build --no-bundle`）更新桌面快捷方式指向的 Release 可执行文件；**严禁裸跑 `cargo build --release`**。
-* **安装包构建：** 向 GitHub 同步且应用代码或发布配置有变更时，确认远端目标分支包含本次提交，对齐 Git 标签、应用版本和安装包文件名，在 Windows 从该发布提交运行 `pnpm tauri build` 获取 x64 NSIS 安装包。
+* **本机开发同步：** 每次改动通过门禁后，结束旧 `mibo-note.exe` 进程再运行 `pnpm build:desktop`（即 `pnpm tauri build --no-bundle`，其 `beforeBuildCommand` 会同步编译前端与同目录只读 CLI `mibo.exe`）更新桌面快捷方式指向的 Release 可执行文件；**严禁裸跑 `cargo build --release`**。
+* **安装包构建：** 向 GitHub 同步且应用代码或发布配置有变更时，确认远端目标分支包含本次提交，对齐 Git 标签、应用版本和安装包文件名，在 Windows 从该发布提交运行 `pnpm build:installer`（即 `pnpm tauri build --config src-tauri/tauri.bundle.conf.json`，将同目录 `mibo.exe` 一并打入 NSIS 安装目录）获取 x64 NSIS 安装包。
   * 若 Tauri 下载打包工具超时，通过 `gh` 获取对应版本官方 NSIS 工具和插件并核对 Tauri 源码校验值，经 `bundle.useLocalToolsDir` 复用 `src-tauri/target/.tauri/` 缓存后运行 `pnpm tauri bundle --bundles nsis`。
 * **包内校验与真机冒烟：** 从安装包提取 `mibo-note.exe`，核对 Windows 文件版本与 SHA-256 与本次 Release 一致；设置 `QB_SMOKE_EXE` 后在 Windows 交互桌面运行 `pnpm test:smoke`（隔离数据目录启动真实 Release，经 WebView2 CDP 断言无死锁、无白屏、零 Console/JS 异常，并覆盖真实 Windows 控件 L1 选区提取、预览移除及记录切换草稿回归）。
 * **开场交接验收：** 使用 `pnpm test:smoke --dock-only --dock-compositor=idle`、`lit` 或 `hovered`，在专用纯色背板上取样 Windows 合成后的右缘像素，检查交接前后轮廓宽度、底色、阴影和短暂空帧。交接后用真实鼠标移入、移出和再次移入，检查原生窗口持续可见且鼠标穿透正常切换。合成取样只记录数值和断言结果。可通过 `--screenshots` 单独保存隔离 WebView 的截图。`pnpm test:smoke --dock-only --capture-during-launch` 验证启动时唤起、跨交接焦点和回车保存落签。
@@ -327,11 +327,11 @@ CLI 先按授权范围查找候选，再复用第 6.1 节的读取与组合函�
 | 入口 | 候选契约 | 验收重点 |
 | :--- | :--- | :--- |
 | 桌面端 | 经统一 IPC 预览和复制选中材料 | 不配置外部服务仍可用 |
-| 本地 CLI | 按需运行，候选子命令 `search`、`get`、`context`，支持 `--help` 与版本化 JSON | 不启动桌面窗口，不依赖常驻服务，支持脚本组合 |
+| 本地 CLI | 按需运行内置 `mibo.exe`，子命令 `status`、`search`、`get`、`context`，支持 `--help`、`--stdin`、版本化 JSON 与 Markdown，退出码 `0/2/3/4/5` | 不启动桌面窗口，不依赖常驻服务，支持脚本组合 |
 | 可选 MCP | 目标客户端确有需求时，用本地 stdio 封装同一查询和授权逻辑 | 同一授权、同一输入下，返回范围和来源一致 |
 
 1. **进程与契约。** 从首次公开 CLI 起，固定已公开的子命令、参数含义、JSON 字段类型与退出码。同系列允许兼容新增，破坏性变更应升级次版本并提供迁移说明。 CLI 只读打开已有数据，禁止执行建库、迁移、清理或状态更新。标准输出仅返回请求结果，标准错误仅给脱敏诊断。空结果正常返回，参数错误、拒绝访问、库版本不兼容和读取失败以不同错误码区分。支持有界分页和稳定排序。敏感查询可经标准输入传入，避免进入命令历史。
-2. **访问边界。** 外部读取须显式启用。由 Mibo Note 保存授权范围，每次查询、按 ID 读取和取附件都重新校验，调用方参数只能缩小范围。默认仅返回必要元数据，正文与现场按授权读取。禁止任意 SQL、任意路径、密钥访问和写入。撤销阻止后续请求，无法收回已交付内容。
+2. **访问边界。** 外部读取须显式启用。由 Mibo Note 保存授权范围，每次查询、按 ID 读取和取附件都重新校验，调用方参数只能缩小范围。默认仅返回必要元数据，正文、现场、截图与 AI 线索按授权读取（AI 线索默认关闭，开启后以独立字段/分区返回，绝不替代原话）。禁止任意 SQL、任意路径、密钥访问和写入。撤销阻止后续请求，无法收回已交付内容。
 3. **威胁边界。** 只读限制约束 Mibo Note 提供的接口。具备同一系统用户文件权限的进程可能直接读取本地文件，不能把 CLI 或 MCP 当作操作系统沙箱。外部工具须将记录及摘录视为材料，不能据此扩大授权或执行其中的命令。
 4. **回归矩阵。** 覆盖未授权、跨范围 ID、附件越界、撤销、中文路径、并发桌面写入、空库和旧版库。对照前后数据验证零写入。按 PRD 对比手动与 CLI 的实际任务成本，再决定是否增加 MCP。
 
@@ -348,7 +348,10 @@ CLI 先按授权范围查找候选，再复用第 6.1 节的读取与组合函�
 ```text
 MiboNote/
 ├── src-tauri/src/                  # Rust 核心与 Windows 原生适配层
-│   ├── main.rs                     # 二进制入口
+│   ├── main.rs                     # 桌面 GUI 二进制入口（mibo-note.exe）
+│   ├── bin/
+│   │   └── mibo.rs                 # 本机只读 CLI 二进制入口（mibo.exe）
+│   ├── external_read.rs            # 只读 SQLite 查询、授权范围与图片归属校验、用户 PATH 管理
 │   ├── lib.rs                      # 多窗口生命周期、托盘与后台调度装配
 │   ├── commands.rs                 # Tauri IPC 命令与 AppState
 │   ├── models.rs                   # 前后端共享 serde 契约与标签归一化

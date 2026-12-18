@@ -11,6 +11,7 @@ import type {
   CaptureImagePreview,
   CaptureOpenedPayload,
   CaptureSessionContext,
+  CliRegistrationStatus,
   DiscardReason,
   DrawerGroupItem,
   DrawerGroupPalette,
@@ -268,6 +269,17 @@ export const ipc = {
 
   saveSettings: (settings: AppSettings, updateCapturePaused: boolean): Promise<void> =>
     invoke<void>("save_settings", { settings, updateCapturePaused }),
+
+  getCliRegistrationStatus: (): Promise<CliRegistrationStatus> =>
+    invoke<CliRegistrationStatus>("get_cli_registration_status"),
+
+  registerCliInPath: (): Promise<CliRegistrationStatus> =>
+    invoke<CliRegistrationStatus>("register_cli_in_path"),
+
+  unregisterCliFromPath: (): Promise<CliRegistrationStatus> =>
+    invoke<CliRegistrationStatus>("unregister_cli_from_path"),
+
+  copyCliAiGuidance: (): Promise<void> => invoke<void>("copy_cli_ai_guidance"),
 
   getApiKeyStatus: (): Promise<ApiKeyStatus> =>
     invoke<ApiKeyStatus>("get_api_key_status"),

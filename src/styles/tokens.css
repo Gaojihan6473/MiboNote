@@ -35,6 +35,12 @@
   --kbd-shadow: 0 1px 0 rgba(28, 25, 23, 0.12);
   --modal-backdrop: rgba(28, 25, 23, 0.26);
   --modal-shadow: 0 28px 64px -14px rgba(28, 25, 23, 0.24), 0 0 0 1px rgba(28, 25, 23, 0.09);
+  --tour-scrim: rgba(28, 25, 23, 0.44);
+  --tour-card-shadow: 0 24px 52px -12px rgba(28, 25, 23, 0.30), 0 0 0 1px rgba(28, 25, 23, 0.09);
+  --tour-illus-bg: #f3eee5;
+  --tour-illus-surface: #fdfcfa;
+  --tour-illus-stroke: rgba(28, 25, 23, 0.22);
+  --tour-illus-soft: rgba(28, 25, 23, 0.09);
   --status-ready-dot: #d97706;
   --status-ready-fg: #9a4f06;
   --status-ready-bg: rgba(217, 119, 6, 0.11);
@@ -256,6 +262,12 @@
   --kbd-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
   --modal-backdrop: rgba(0, 0, 0, 0.60);
   --modal-shadow: 0 32px 72px -12px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.10);
+  --tour-scrim: rgba(8, 9, 12, 0.64);
+  --tour-card-shadow: 0 28px 60px -10px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.12);
+  --tour-illus-bg: #1c1d22;
+  --tour-illus-surface: #282a31;
+  --tour-illus-stroke: rgba(255, 255, 255, 0.28);
+  --tour-illus-soft: rgba(255, 255, 255, 0.10);
   --status-ready-dot: #f59e0b;
   --status-ready-fg: #fbbf24;
   --status-ready-bg: rgba(245, 158, 11, 0.14);

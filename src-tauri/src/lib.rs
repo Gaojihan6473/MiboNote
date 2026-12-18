@@ -1,6 +1,7 @@
 mod commands;
 mod engine;
 mod export;
+pub mod external_read;
 mod llm;
 mod models;
 mod os;
@@ -921,6 +922,10 @@ pub fn run() {
             commands::retry_failed_beacons,
             commands::get_settings,
             commands::save_settings,
+            commands::get_cli_registration_status,
+            commands::register_cli_in_path,
+            commands::unregister_cli_from_path,
+            commands::copy_cli_ai_guidance,
             commands::get_api_key_status,
             commands::save_api_key,
             commands::delete_api_key,

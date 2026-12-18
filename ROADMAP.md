@@ -1,39 +1,39 @@
 # Mibo Note 版本路线与进度
 
-> **2026-12-18 更新** · 最新公开预发布版 [v0.2.9](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.9) · 当前观察 **v0.2.9** · 下一目标 **v0.3.0**
+> **2026-12-18 更新** · 最新公开预发布版 [v0.2.9](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.9) · 当前工作区迭代 **v0.3.0（只读 CLI，待发布与实测对比）** · 同步观察 **v0.2.9 / v0.3.0**
 
-当前优先验收桌面交互，观察草稿沉降后能否可靠找回。版本计划、任务进度和发布状态统一在这里维护。需求见 [PRD](mibo_prd.md)，实现约束见 [TRD](mibo_trd.md)，取舍原则见 [产品哲学](mibo_philosophy.md)。
+当前优先验收桌面交互与本机只读 CLI，观察草稿沉降后能否可靠找回及外部读取是否省力。版本计划、任务进度和发布状态统一在这里维护。需求见 [PRD](mibo_prd.md)，实现约束见 [TRD](mibo_trd.md)，取舍原则见 [产品哲学](mibo_philosophy.md)。
 
 ## 产品演进
 
 | 系列 | 用户能完成的工作 | 状态 |
 | :--- | :--- | :--- |
 | v0.1.x · 瞬时捕获 | 留下念头和现场，继续手头的事 | 已交付 |
-| v0.2.x · 留存与复用 | 在桌面端找回、补充、选取和带走材料 | 开发中 |
-| v0.3.x · 开放与连接 | 授权本机助手或脚本按需读取材料 | 已规划 |
+| v0.2.x · 留存与复用 | 在桌面端找回、补充、选取和带走材料 | 已交付（持续观察） |
+| v0.3.x · 开放与连接 | 授权本机助手或脚本按需读取材料 | 开发中（本机已验收） |
 | v0.4.x · 智能增强 | 忘记原词时找回材料，比较或折叠多条记录 | 待验证 |
 
 参考[语义化版本的初始开发阶段](https://semver.org/lang/zh-CN/)，Mibo Note 采用自己的 `v0.y.z` 约定。引入独立调用入口或改变主要工作方式时递增次版本 `y`，修订号 `z` 归零。同一工作流内的增量交付、兼容增强与修复递增 `z`。观察期不单独占用版本号。
 
 ## 当前迭代
 
-### v0.2.9 · 跨分组多选与上下文交付
+### v0.3.0 · 只读 CLI
 
-用户从草稿、抽屉或跨分组搜索中挑选多条记录，一次性完成批量整理或按序复制原话与现场，全程无需 AI、不改写未读与沉降态。见 [PRD §2.4 / §4.3](mibo_prd.md#material-handoff) 和 [TRD §6.1](mibo_trd.md#read-model)。本轮不扩展导出模板、AI 汇总模式或材料编辑器，整库备份单独评估。
+目标是让外部任务减少手动搬运，仍可追溯原始证据。见 [PRD §4.4](mibo_prd.md#external-read) 和 [TRD §6.2](mibo_trd.md#cli-contract)。
 
 **工作区实现** · 勾选只表示已有对应代码。验收与发布分开记录。
 
-- [x] 2026-12-18 复用工作台与跨分组搜索，实现跨分组纸页多选与底部「实体纸夹托盘」浮岛（微缩错层纸卡与首条/跨组摘要、无高亮平权轻分体直出复制钮并记忆格式、`移至` 补齐展开箭头、四段语义分隔、`全选本页` 归位至列表顶栏仅多于 1 条时显现、顶栏 `退出多选` 与右翼 `已选 N` 中性弱化去橙色噪音、整叠拖拽落组与废纸篓、废纸篓内批量恢复与二次确认永久删除）
-- [x] 2026-12-18 在 Rust 层新增事务化批量整理 IPC（批量移动、标星、软删与整批 5 秒撤销、废纸篓批量恢复与永久删除）及统一按序读模型与批量复制组装器 `format_beacons_for_copy`（排除 AI 线索，诚实回报缺失原话与未携带截图条数，供后续 v0.3.0 只读 CLI 复用）
-- [x] 2026-12-18 全流程体验修复落地：捕获草稿与截图过期、提交错误与焦点、暂停同步、模型测试结果失效、队列退避与自动限额、Markdown 附件和重导保护、弹窗键盘隔离、选择与删除范围见 [PRD §2](mibo_prd.md) 和 [TRD §2](mibo_trd.md)
-- [ ] （暂缓至后续评估）预览分享范围，连同选区、来源和实际截图封装交付材料，列明缺失项
+- [x] 2026-12-18 复用共享只读组装能力新增独立只读命令行 `mibo.exe`（`src-tauri/src/bin/mibo.rs`、`src-tauri/src/external_read.rs`）：以 `SQLITE_OPEN_READ_ONLY` + `PRAGMA query_only = ON` 打开本地库，提供 `status`、`search`、`get`、`context`、`--stdin`、版本化 JSON / Markdown 输出与稳定退出码（`0 / 2 / 3 / 4 / 5`），严格排除废纸篓；AI 线索默认关闭，开启后独立返回且支持 `--no-ai-clues` 单次排除，图片路径经 `attachments/` 归属与规范路径校验防穿越
+- [x] 2026-12-18 在桌面端设置浮层新增「外部读取」面板（默认关闭）：支持按抽屉/草稿勾选授权范围、按「想法与批注 / 摘录与来源 / 截图 / AI 线索」控制共享字段、一键将内置 `mibo.exe` 添加/移出当前用户 Windows `PATH` 并一键复制 AI 引导说明，配置存入现有 `settings` JSON（零 Schema 迁移、零新增外部依赖）
+- [x] 2026-12-18 新增设置页首次 5 步稳态导览（`src/windows/review/SettingsTourOverlay.tsx`、`SettingsTabView.tsx`）：首次打开设置自动触发，柔暗遮罩同步抠亮右侧目标区与左侧对应菜单，底中固定精简横卡配极简双主题插图与直白短文案（覆盖提醒时间、AI 与语音、笔记导出、外部读取 CLI、快捷键），「上一页 / 下一页」坐标恒定不跳动，`Esc` 优先关闭导览并持久化记住；左栏「设置」标题右侧提供无框导览图标随时重看
+- [x] 2026-12-18 新增安全回归矩阵测试（`src-tauri/tests/mibo_cli.rs`）与真机冒烟用例（`scripts/smoke-desktop.mjs`），覆盖未授权拒绝、跨范围 ID/废纸篓拒绝、附件越界拦截、撤销即失效、中文路径、`--stdin`、WAL 并发桌面写入、空库/旧版库不兼容、零写入核验及设置页 5 步导览固定按钮坐标与 `Esc` 层级回归
 
-**交付验收** · 按 [开发门禁](AGENTS.md) 和 [TRD 第 5 节](mibo_trd.md) 核对同一交付提交。
+**本机验收** · 按 [开发门禁](AGENTS.md) 核对工作区产物（尚未构建公开安装包或推送 GitHub Release）。
 
-- [x] 前端类型检查与 Rust 格式、静态检查、单元测试通过（`pnpm tsc --noEmit`、`cargo fmt --all --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test` 57 通过 / 1 项讯飞实连忽略）
-- [x] 更新桌面 Release（`mibo-note.exe` `0.2.9`，SHA-256 `D132793BC552E803C750A79607AC1255D601C298007A20729795D07205503799`）与桌面快捷方式
-- [x] 构建 Windows 安装包 `Mibo.Note_0.2.9_x64-setup.exe`（本地产物 `Mibo Note_0.2.9_x64-setup.exe`，SHA-256 `74EF5D9E1DA60818C3921DFBFDE2B60B5162E2F2BD608053DB30BEA4E8FBED25`），核验包内 `mibo-note.exe` 版本 `0.2.9` / 产品名 `Mibo Note`（SHA-256 `4F0D5D056E6A443AEA05416FED09B162E9E8433369574FD2F507E1EB16863494`，与 Release 仅差 3 字节 NSIS 打包标记）并通过完整真机冒烟
-- [x] 核对远端交付提交 `8cec366`、公开发布页 [v0.2.9](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.9)（HTTP 200）、匿名下载 SHA-256（`74ef5d9e1da60818c3921dfbfde2b60b5162e2f2bd608053db30bea4e8fbed25`）与 [README](README.md) 下载入口
+- [x] 前端类型检查与 Rust 格式、静态检查、单元与 CLI 集成测试通过（`pnpm tsc --noEmit`、`cargo fmt --all --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test` 59 通过 / 1 项讯飞实连忽略）
+- [x] 更新桌面 Release（`mibo-note.exe` `0.3.0`，SHA-256 `68E0E134A7076BACDBDBA6E65BB418082FBCF301DCAD46BE52C12A9712141A37`；同目录只读 CLI `mibo.exe` `0.3.0`，SHA-256 `C8894E15D1D3BF3C802543FDA6D34124CB0A8A6A40A2B0DE4091FC3313438D98`）并通过完整真机冒烟 `pnpm test:smoke`
+- [ ] 构建并验证 v0.3.0 Windows 安装包（`pnpm build:installer`，确认内置 `mibo.exe`）与公开发布页
+- [ ] 对照手动路径，比较首次配置及重复任务的总耗时、搬运次数和误引
 
 **产品观察** · 按 [PRD §4.2](mibo_prd.md#desktop-validation) 单独跟踪。起始日期与样本待记录，公开发布不代表观察完成。
 
@@ -42,14 +42,6 @@
 - [ ] 总结失败路径和下一步调整。无合格样本时延长观察
 
 ## 后续迭代
-
-### v0.3.0 · 只读 CLI
-
-目标是让外部任务减少手动搬运，仍可追溯原始证据。见 [PRD §4.4](mibo_prd.md#external-read) 和 [TRD §6.2](mibo_trd.md#cli-contract)。
-
-- [ ] 复用桌面端的材料读取与组合能力，增加受控检索、现场授权和撤销
-- [ ] 验证结果契约、越界拒绝和零写入
-- [ ] 对照手动路径，比较首次配置及重复任务的总耗时、搬运次数和误引
 
 ### v0.4.0 · 智能增强候选
 

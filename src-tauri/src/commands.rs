@@ -1663,6 +1663,27 @@ pub fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
 }
 
 #[tauri::command]
+pub fn get_cli_registration_status() -> Result<crate::models::CliRegistrationStatus, String> {
+    Ok(crate::external_read::get_cli_registration_status())
+}
+
+#[tauri::command]
+pub fn register_cli_in_path() -> Result<crate::models::CliRegistrationStatus, String> {
+    crate::external_read::register_cli_in_user_path()
+}
+
+#[tauri::command]
+pub fn unregister_cli_from_path() -> Result<crate::models::CliRegistrationStatus, String> {
+    crate::external_read::unregister_cli_from_user_path()
+}
+
+#[tauri::command]
+pub fn copy_cli_ai_guidance() -> Result<(), String> {
+    escape_hatch::write_clipboard_unicode(crate::external_read::build_ai_guidance_text())
+        .map_err(|e| format!("复制失败：{e}"))
+}
+
+#[tauri::command]
 pub fn save_settings(
     app: AppHandle,
     state: State<'_, AppState>,

@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -2400,12 +2400,79 @@ async function run() {
     );
     console.log("[smoke] Trash flow (drag-to-trash, undo button, Ctrl+Z, unified view, detail modal & restore) verified cleanly.");
 
-    // 验证设置浮层：打开不销毁底层阅读现场、Esc 优先关闭设置浮层
+    // 验证设置浮层与首次设置导览：打开不销毁底层阅读现场、首次自动弹出 5 步导览、按钮坐标固定、Esc 优先关导览再关设置
     await review.evalJson(`document.querySelector('button[aria-label="设置"]').click()`);
     await waitFor(
       () => review.evalJson(`Boolean(document.querySelector('[role="dialog"][aria-label="设置"]')) &&
+        Boolean(document.querySelector('[data-settings-tour="true"][data-tour-step="general"]')) &&
+        Boolean(document.querySelector('[data-tour-spotlight="true"]')) &&
         Boolean(document.querySelector('.qb-search-box input'))`),
-      { timeoutMs: 3_000, label: "settings modal opens without destroying underlying records view" },
+      { timeoutMs: 3_000, label: "settings modal opens with first-run tour on general step" },
+    );
+
+    const firstNextBtnRect = await review.evalJson(`(() => {
+      const btn = document.querySelector('[data-tour-next="true"]');
+      const r = btn?.getBoundingClientRect();
+      return r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null;
+    })()`);
+    if (!firstNextBtnRect) {
+      throw new Error("Settings tour next button rect missing");
+    }
+
+    for (const expectedStep of ["ai", "export", "external", "shortcuts"]) {
+      await review.evalJson(`document.querySelector('[data-tour-next="true"]')?.click()`);
+      await waitFor(
+        () => review.evalJson(`(() => {
+          const tour = document.querySelector('[data-settings-tour="true"]');
+          const spot = document.querySelector('[data-tour-spotlight="true"]');
+          const card = document.querySelector('[data-tour-card="true"]');
+          if (!tour || tour.getAttribute('data-tour-step') !== ${JSON.stringify(expectedStep)} || !spot || !card) return false;
+          const sr = spot.getBoundingClientRect();
+          const cr = card.getBoundingClientRect();
+          return sr.width > 100 && sr.height > 30 && sr.bottom <= cr.top + 1;
+        })()`),
+        { timeoutMs: 3_000, label: `settings tour advances cleanly to ${expectedStep} without overlapping card` },
+      );
+      const curNextBtnRect = await review.evalJson(`(() => {
+        const r = document.querySelector('[data-tour-next="true"]')?.getBoundingClientRect();
+        return r ? { x: r.left, y: r.top } : null;
+      })()`);
+      if (
+        !curNextBtnRect ||
+        Math.abs(curNextBtnRect.x - firstNextBtnRect.x) > 1.5 ||
+        Math.abs(curNextBtnRect.y - firstNextBtnRect.y) > 1.5
+      ) {
+        throw new Error(
+          `Settings tour next button shifted on ${expectedStep}: expected (${firstNextBtnRect.x}, ${firstNextBtnRect.y}), got (${curNextBtnRect?.x}, ${curNextBtnRect?.y})`,
+        );
+      }
+      if (expectedStep === "external") {
+        await review.screenshot("smoke_settings_tour_cli.png");
+      }
+    }
+
+    // 末页点击「知道了」结束导览并持久化记住
+    await review.evalJson(`document.querySelector('[data-tour-next="true"]')?.click()`);
+    await waitFor(
+      () => review.evalJson(`!document.querySelector('[data-settings-tour="true"]') &&
+        localStorage.getItem('mibo.hint.settingsTour') === '1' &&
+        Boolean(document.querySelector('[role="dialog"][aria-label="设置"]'))`),
+      { timeoutMs: 3_000, label: "completing settings tour persists seen flag without closing settings" },
+    );
+
+    // 点击右上角极简图标按钮重开导览，并验证 Esc 先关闭导览、再次 Esc 才关闭设置浮层
+    await review.evalJson(`document.querySelector('button[aria-label="设置导览"]')?.click()`);
+    await waitFor(
+      () => review.evalJson(`Boolean(document.querySelector('[data-settings-tour="true"][data-tour-step="general"]'))`),
+      { timeoutMs: 3_000, label: "manual tour trigger reopens settings tour from step 1" },
+    );
+    await review.evalJson(`window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', bubbles: true, cancelable: true,
+    }))`);
+    await waitFor(
+      () => review.evalJson(`!document.querySelector('[data-settings-tour="true"]') &&
+        Boolean(document.querySelector('[role="dialog"][aria-label="设置"]'))`),
+      { timeoutMs: 3_000, label: "Escape closes settings tour before closing settings modal" },
     );
     await verifyModalSearchIsolation("settings");
     await review.evalJson(`window.dispatchEvent(new KeyboardEvent('keydown', {
@@ -2419,14 +2486,17 @@ async function run() {
 
     await review.evalJson(`document.querySelector('button[aria-label="设置"]').click()`);
     await waitFor(
-      () => review.evalJson(`Boolean(document.querySelector('[role="dialog"][aria-label="设置"]'))`),
-      { timeoutMs: 3_000, label: "reopen settings modal" },
+      () => review.evalJson(`Boolean(document.querySelector('[role="dialog"][aria-label="设置"]')) &&
+        !document.querySelector('[data-settings-tour="true"]')`),
+      { timeoutMs: 3_000, label: "reopen settings modal without auto-showing completed tour" },
     );
+    console.log("[smoke] Settings first-run tour (5 steps, fixed button rect, CLI spotlight, Esc priority & manual replay) verified.");
 
     for (const [navLabel, subtitle] of [
       ["常规与记录", "设置界面外观、快捷呼出、提醒时间以及隐私保护"],
       ["AI 与语音", "配置用于后台整理的 AI 模型、直接问 AI 网页以及语音输入"],
       ["笔记导出", "设置「导出」本地 Markdown 笔记的保存位置与文件格式"],
+      ["外部读取", "允许本机 AI 助手或脚本只读查看你选中的记录"],
       ["快捷键", "常用按键速查，不切窗口就能快速记下和回看想法"],
       ["使用统计", "使用统计保存在这台电脑上"],
     ]) {
@@ -2534,6 +2604,129 @@ async function run() {
         );
         await clickButtonByText("放弃", true);
       }
+      if (navLabel === "外部读取") {
+        const cliPath = path.join(path.dirname(EXE_PATH), "mibo.exe");
+        if (!fs.existsSync(cliPath)) {
+          throw new Error(`Bundled read-only CLI missing alongside desktop binary: ${cliPath}`);
+        }
+        const runMiboCli = (cliArgs) => spawnSync(cliPath, ["--data-dir", tmpDir, ...cliArgs], {
+          encoding: "utf8",
+          windowsHide: true,
+        });
+
+        await waitFor(
+          () => review.evalJson(`document.querySelector('[data-external-read-switch="true"]')?.getAttribute('aria-checked') === 'false'`),
+          { timeoutMs: 3_000, label: "external read switch defaults to off" },
+        );
+        const deniedRes = runMiboCli(["search", "抽屉"]);
+        if (deniedRes.status !== 3) {
+          throw new Error(`CLI search should be denied by default (expected exit 3, got ${deniedRes.status}): ${deniedRes.stderr}`);
+        }
+
+        await review.evalJson(`document.querySelector('[data-external-read-switch="true"]').click()`);
+        await waitFor(
+          () => review.evalJson(`document.querySelector('[data-external-read-switch="true"]')?.getAttribute('aria-checked') === 'true'
+            && Boolean(document.querySelector('[aria-label="未保存的设置更改"]'))`),
+          { timeoutMs: 3_000, label: "enabling external read triggers dirty save bar" },
+        );
+        // 验证可读范围一键全选与取消全选
+        await review.evalJson(`document.querySelector('[data-external-scope-select-all="true"]').click()`);
+        await waitFor(
+          () => review.evalJson(`(() => {
+            const boxes = [...document.querySelectorAll('[data-external-scope]')];
+            const btn = document.querySelector('[data-external-scope-select-all="true"]');
+            return boxes.length >= 2 && boxes.every((el) => el.getAttribute('aria-checked') === 'true') && btn?.textContent.trim() === '取消全选';
+          })()`),
+          { timeoutMs: 3_000, label: "external read select-all checks every scope" },
+        );
+        await review.evalJson(`document.querySelector('[data-external-scope-select-all="true"]').click()`);
+        await waitFor(
+          () => review.evalJson(`(() => {
+            const boxes = [...document.querySelectorAll('[data-external-scope]')];
+            const btn = document.querySelector('[data-external-scope-select-all="true"]');
+            return boxes.every((el) => el.getAttribute('aria-checked') === 'false') && btn?.textContent.trim() === '全选';
+          })()`),
+          { timeoutMs: 3_000, label: "external read deselect-all clears every scope" },
+        );
+        await review.evalJson(`document.querySelector('[data-external-scope-select-all="true"]').click()`);
+        await waitFor(
+          () => review.evalJson(`document.querySelector('[data-external-scope-select-all="true"]')?.textContent.trim() === '取消全选'`),
+          { timeoutMs: 3_000, label: "external read re-select all before saving" },
+        );
+        await clickButtonByText("保存修改");
+        await waitFor(
+          () => review.evalJson(`!document.querySelector('[aria-label="未保存的设置更改"]')`),
+          { timeoutMs: 3_000, label: "external read enabled state persisted" },
+        );
+
+        const statusRes = runMiboCli(["status", "--json"]);
+        if (statusRes.status !== 0) {
+          throw new Error(`CLI status failed: ${statusRes.stderr}`);
+        }
+        const statusJson = JSON.parse(statusRes.stdout);
+        if (!statusJson.enabled || !statusJson.readOnly || statusJson.fields?.aiClues !== false) {
+          throw new Error(`Unexpected CLI status after enabling: ${statusRes.stdout}`);
+        }
+
+        // 验证「AI 线索」可选项默认关闭，勾选保存后立即反映到 CLI status
+        await waitFor(
+          () => review.evalJson(`document.querySelector('[data-external-field="aiClues"]')?.getAttribute('aria-checked') === 'false'`),
+          { timeoutMs: 3_000, label: "external read aiClues field defaults to unchecked" },
+        );
+        await review.evalJson(`document.querySelector('[data-external-field="aiClues"]').click()`);
+        await waitFor(
+          () => review.evalJson(`document.querySelector('[data-external-field="aiClues"]')?.getAttribute('aria-checked') === 'true'
+            && Boolean(document.querySelector('[aria-label="未保存的设置更改"]'))`),
+          { timeoutMs: 3_000, label: "enabling aiClues field triggers dirty save bar" },
+        );
+        await clickButtonByText("保存修改");
+        await waitFor(
+          () => review.evalJson(`!document.querySelector('[aria-label="未保存的设置更改"]')`),
+          { timeoutMs: 3_000, label: "external read aiClues state persisted" },
+        );
+        const statusWithAiRes = runMiboCli(["status", "--json"]);
+        if (statusWithAiRes.status !== 0) {
+          throw new Error(`CLI status after enabling aiClues failed: ${statusWithAiRes.stderr}`);
+        }
+        const statusWithAiJson = JSON.parse(statusWithAiRes.stdout);
+        if (statusWithAiJson.fields?.aiClues !== true) {
+          throw new Error(`Expected fields.aiClues=true after enabling: ${statusWithAiRes.stdout}`);
+        }
+
+        const searchRes = runMiboCli(["search", "--json"]);
+        if (searchRes.status !== 0) {
+          throw new Error(`CLI search failed after enabling: ${searchRes.stderr}`);
+        }
+        const searchJson = JSON.parse(searchRes.stdout);
+        if (!Array.isArray(searchJson.items) || searchJson.items.length < 1) {
+          throw new Error(`CLI search should return authorized draft records: ${searchRes.stdout}`);
+        }
+        const firstId = String(searchJson.items[0].id);
+        const contextRes = runMiboCli(["context", firstId, "--json"]);
+        if (contextRes.status !== 0) {
+          throw new Error(`CLI context failed: ${contextRes.stderr}`);
+        }
+        const contextJson = JSON.parse(contextRes.stdout);
+        if (contextJson.recordCount !== 1) {
+          throw new Error(`Unexpected CLI context payload: ${contextRes.stdout}`);
+        }
+
+        await review.screenshot("smoke_settings_external_read.png");
+
+        // 关闭授权并保存，验证撤销立即生效
+        await review.evalJson(`document.querySelector('[data-external-read-switch="true"]').click()`);
+        await clickButtonByText("保存修改");
+        await waitFor(
+          () => review.evalJson(`document.querySelector('[data-external-read-switch="true"]')?.getAttribute('aria-checked') === 'false'
+            && !document.querySelector('[aria-label="未保存的设置更改"]')`),
+          { timeoutMs: 3_000, label: "external read disabled state persisted" },
+        );
+        const revokedRes = runMiboCli(["get", firstId]);
+        if (revokedRes.status !== 3) {
+          throw new Error(`CLI get should be denied immediately after revoke (expected exit 3, got ${revokedRes.status})`);
+        }
+        console.log("[smoke] External read settings UI and real mibo.exe authorize/search/context/revoke flow verified.");
+      }
       if (navLabel === "快捷键") {
         const sharedStyle = await review.evalJson(`(() => {
           const key = document.querySelector('.qb-shortcut-row kbd');
@@ -2549,7 +2742,7 @@ async function run() {
         await review.screenshot("smoke_settings_shortcuts.png");
       }
     }
-    console.log("[smoke] All main tabs & 5 settings sections verified.");
+    console.log("[smoke] All main tabs & 6 settings sections verified.");
 
     await clickButtonByText("常规与记录", true);
     await waitFor(

@@ -1,7 +1,26 @@
 use crate::models::{BatchCopyMode, BatchCopyPayload, BeaconRecordItem};
 use chrono::{Local, TimeZone};
 
-fn format_local_time(unix_ms: i64) -> String {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExternalImageLine {
+    None,
+    Included(String),
+    ExcludedByPolicy,
+    ExcludedByRequest,
+    Missing,
+    InvalidPath,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExternalContextFormatItem<'a> {
+    pub record: &'a BeaconRecordItem,
+    pub include_text_and_notes: bool,
+    pub include_excerpt_and_source: bool,
+    pub include_ai_clues: bool,
+    pub image_line: ExternalImageLine,
+}
+
+pub(crate) fn format_local_time(unix_ms: i64) -> String {
     Local
         .timestamp_millis_opt(unix_ms)
         .single()
@@ -10,7 +29,7 @@ fn format_local_time(unix_ms: i64) -> String {
         .to_string()
 }
 
-fn format_source_line(rec: &BeaconRecordItem) -> Option<String> {
+pub(crate) fn format_source_line(rec: &BeaconRecordItem) -> Option<String> {
     let title = rec.source_title.trim();
     let app = rec.source_app.trim();
     let anchor = rec
@@ -171,6 +190,140 @@ pub fn format_beacons_for_copy(
             }
         }
     }
+}
+
+/// 复用桌面端上下文组装规则输出外部只读 Markdown（按授权策略裁剪字段、截图与 AI 线索）。
+pub fn format_external_context_markdown(items: &[ExternalContextFormatItem<'_>]) -> String {
+    let mut blocks: Vec<String> = Vec::with_capacity(items.len());
+    for (idx, item) in items.iter().enumerate() {
+        let rec = item.record;
+        let heading = if item.include_text_and_notes {
+            let raw = rec.raw_input.trim();
+            if raw.is_empty() {
+                describe_flag_without_raw(rec).to_string()
+            } else {
+                raw.to_string()
+            }
+        } else {
+            format!("记录 #{}", rec.id)
+        };
+
+        let short_id: String = rec.uuid.chars().take(8).collect();
+        let time_str = format_local_time(rec.created_at);
+
+        let mut lines: Vec<String> = Vec::new();
+        if items.len() == 1 {
+            lines.push(format!("### {heading}"));
+        } else {
+            lines.push(format!("### {}. {}", idx + 1, heading));
+        }
+
+        let mut meta = format!("- 标识：`{short_id}`（id: {}） · 时间：{time_str}", rec.id);
+        if item.include_excerpt_and_source {
+            if let Some(src) = format_source_line(rec) {
+                meta.push_str(&format!(" · 来源：{src}"));
+            }
+        }
+        lines.push(meta);
+
+        if item.include_excerpt_and_source {
+            if let Some(ctx) = rec
+                .context_text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let quoted = ctx
+                    .lines()
+                    .map(|line| format!("> {line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                lines.push(String::new());
+                lines.push(quoted);
+            }
+        }
+
+        if item.include_text_and_notes {
+            if let Some(note) = rec
+                .user_note
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                lines.push(String::new());
+                lines.push(format!("批注：{note}"));
+            }
+        }
+
+        match &item.image_line {
+            ExternalImageLine::None => {}
+            ExternalImageLine::Included(path) => {
+                lines.push(String::new());
+                lines.push(format!("截图：`{path}`"));
+            }
+            ExternalImageLine::ExcludedByPolicy => {
+                lines.push(String::new());
+                lines.push("[含截图：未开启截图读取权限，已跳过]".to_string());
+            }
+            ExternalImageLine::ExcludedByRequest => {
+                lines.push(String::new());
+                lines.push("[含截图：调用参数已排除截图]".to_string());
+            }
+            ExternalImageLine::Missing => {
+                lines.push(String::new());
+                lines.push("[含截图：本地图片文件缺失]".to_string());
+            }
+            ExternalImageLine::InvalidPath => {
+                lines.push(String::new());
+                lines.push("[含截图：附件路径校验未通过，已拒绝返回]".to_string());
+            }
+        }
+
+        if item.include_ai_clues {
+            let mut ai_lines: Vec<String> = Vec::new();
+            let raw_trimmed = rec.raw_input.trim();
+            if let Some(q) = rec
+                .restored_question
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != raw_trimmed)
+            {
+                ai_lines.push(format!("- 切入点：{q}"));
+            }
+            if let Some(h) = rec
+                .hook_sentence
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                ai_lines.push(format!("- **{h}**"));
+            }
+            for insight in &rec.core_insights {
+                let cleaned = insight.trim();
+                if !cleaned.is_empty() {
+                    ai_lines.push(format!("- {cleaned}"));
+                }
+            }
+            for module in &rec.modules {
+                let label = module.label.trim();
+                let content = module.content.trim();
+                if !label.is_empty() && !content.is_empty() {
+                    ai_lines.push(format!("- [{label}] {content}"));
+                } else if !content.is_empty() {
+                    ai_lines.push(format!("- {content}"));
+                }
+            }
+            if !ai_lines.is_empty() {
+                lines.push(String::new());
+                lines.push("**AI 线索（仅供参考）：**".to_string());
+                lines.extend(ai_lines);
+            }
+        }
+
+        blocks.push(lines.join("\n"));
+    }
+
+    blocks.join("\n\n---\n\n")
 }
 
 #[cfg(test)]

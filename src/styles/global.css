@@ -2861,3 +2861,20 @@ body,
     box-shadow: var(--dock-panel-shadow);
   }
 }
+
+/* 设置页新手导览（版 A：柔暗聚光 + 固定精简横卡） */
+@media (prefers-reduced-motion: no-preference) {
+  .qb-tour-content {
+    animation: qbTourFade 170ms ease-out;
+  }
+}
+@keyframes qbTourFade {
+  from {
+    opacity: 0.35;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

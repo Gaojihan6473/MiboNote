@@ -797,10 +797,6 @@ export function ReviewWindow() {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (settingsOpen) {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          closeSettingsModal();
-        }
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -1209,6 +1205,7 @@ export function ReviewWindow() {
           appVersion={appVersion}
           themeMode={themeMode}
           settings={settings}
+          drawerGroups={drawerGroups}
           apiKeyStatus={apiKeyStatus}
           voiceCredentialStatus={voiceCredentialStatus}
           telemetry={telemetry}
@@ -1227,6 +1224,10 @@ export function ReviewWindow() {
           onOpenExportDir={handleOpenExportDir}
           onTriggerCaptureTest={() => ipc.triggerCaptureTest()}
           onRetryFailed={handleRetryFailed}
+          onGetCliStatus={() => ipc.getCliRegistrationStatus()}
+          onRegisterCliInPath={() => ipc.registerCliInPath()}
+          onUnregisterCliFromPath={() => ipc.unregisterCliFromPath()}
+          onCopyCliGuidance={() => ipc.copyCliAiGuidance()}
         />
       )}
 

@@ -148,6 +148,24 @@ export type ExportMode = "single_file" | "weekly_append";
 export type RevealMode = "fixedWindow" | "afterCapture" | "immediate";
 export type AiGenerateMode = "auto" | "manual";
 
+export interface ExternalReadSettings {
+  enabled: boolean;
+  includeDrafts: boolean;
+  includeUnfiled: boolean;
+  allowedGroupIds: number[];
+  allowTextAndNotes: boolean;
+  allowExcerptAndSource: boolean;
+  allowImages: boolean;
+  allowAiClues: boolean;
+}
+
+export interface CliRegistrationStatus {
+  cliAvailable: boolean;
+  registeredInPath: boolean;
+  cliPath: string | null;
+  cliDir: string | null;
+}
+
 export interface AppSettings {
   theme: ThemeMode;
   revealWindows: TimeWindow[];
@@ -167,6 +185,7 @@ export interface AppSettings {
   edgeHidden: boolean;
   edgeAnchorYRatio: number;
   voiceAppId: string;
+  externalRead?: ExternalReadSettings;
 }
 
 export interface CaptureDragState {

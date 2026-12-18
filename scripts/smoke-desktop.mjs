@@ -1352,12 +1352,21 @@ async function run() {
     console.log("[smoke] Unread draft highlight clearing and failed draft retry trigger verified.");
 
     // 验证轻量「+ 写草稿」浮笺：取消不留空条，输入保存落入草稿组（已读不误亮）
+    const verifyModalSearchIsolation = async (label) => {
+      for (const type of ["rawKeyDown", "keyUp"]) {
+        await review.send("Input.dispatchKeyEvent", { type, key: "k", modifiers: 2, windowsVirtualKeyCode: 75 });
+      }
+      if (await review.evalJson(`document.activeElement === ${sidebarSearch}`)) {
+        throw new Error(`Ctrl+K moved focus behind ${label}`);
+      }
+    };
     const cardCountBeforeCompose = await review.evalJson(`document.querySelectorAll('[data-drawer-card-id]').length`);
     await review.evalJson(`document.querySelector('[data-compose-draft-btn="true"]').click()`);
     await waitFor(
       () => review.evalJson(`Boolean(document.querySelector('[data-compose-draft-modal="true"]'))`),
       { timeoutMs: 3_000, label: "compose draft modal opens" },
     );
+    await verifyModalSearchIsolation("compose");
     await clickButtonByText("取消", true);
     await waitFor(
       () => review.evalJson(`!document.querySelector('[data-compose-draft-modal="true"]') &&
@@ -1545,10 +1554,11 @@ async function run() {
       () => review.evalJson(`Boolean(document.querySelector('[data-drawer-detail-modal="true"] button[aria-label="已复制"]'))`),
       { timeoutMs: 3_000, label: "drawer detail copy writes to the clipboard" },
     );
-    const copiedMarkdown = execFileSync("powershell.exe", [
+    const readClipboardText = () => execFileSync("powershell.exe", [
       "-NoProfile", "-STA", "-Command",
       "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); Get-Clipboard -Raw",
     ], { encoding: "utf8" });
+    const copiedMarkdown = readClipboardText();
     if (![drawerSecondRecord.text, drawerSecondRecord.note, drawerSecondRecord.sourceAnchor].every((part) => copiedMarkdown.includes(part)) ||
         ["测试问题", "测试线索", "测试类比内容", "AI 辅助线索"].some((part) => copiedMarkdown.includes(part))) {
       throw new Error("Drawer detail clipboard should keep the original record, source and note without AI clues");
@@ -1597,7 +1607,10 @@ async function run() {
       })()`),
       { timeoutMs: 3_000, label: "unfocused Live Preview renders heading cleanly without raw hash" },
     );
-    const dragPoints = await review.evalJson(`(() => {
+    // 等待字体与 CodeMirror 的布局测量完成，再按真实鼠标帧节奏拖过三行。
+    const dragPoints = await review.evalJson(`(async () => {
+      await document.fonts.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const lines = document.querySelectorAll('[data-drawer-detail-modal="true"] .qb-note-cm .cm-line');
       if (lines.length < 3) return null;
       const first = lines[0].getBoundingClientRect();
@@ -1610,8 +1623,11 @@ async function run() {
     })()`);
     if (!dragPoints) throw new Error("Expected at least 3 lines in Live Preview note");
     await review.send("Input.dispatchMouseEvent", { ...dragPoints.start, type: "mousePressed", button: "left", clickCount: 1 });
+    await review.evalJson(`new Promise(resolve => requestAnimationFrame(resolve))`);
     await review.send("Input.dispatchMouseEvent", { ...dragPoints.mid, type: "mouseMoved", buttons: 1 });
+    await review.evalJson(`new Promise(resolve => requestAnimationFrame(resolve))`);
     await review.send("Input.dispatchMouseEvent", { ...dragPoints.end, type: "mouseMoved", buttons: 1 });
+    await review.evalJson(`new Promise(resolve => requestAnimationFrame(resolve))`);
     await review.send("Input.dispatchMouseEvent", { ...dragPoints.end, type: "mouseReleased", button: "left", clickCount: 1 });
     await waitFor(
       () => review.evalJson(`(() => {
@@ -1625,7 +1641,15 @@ async function run() {
           selected.includes('第三行');
       })()`),
       { timeoutMs: 3_000, label: "dragging across heading and body keeps continuous selection and shows muted hash" },
-    );
+    ).catch(async (error) => {
+      const stats = await review.evalJson(`({
+        syntax: Boolean(document.querySelector('.qb-cm-h1 .qb-cm-syntax')),
+        heading: window.getSelection()?.toString().includes('批注标题'),
+        body: window.getSelection()?.toString().includes('第三行'),
+        editorFocused: Boolean(document.activeElement?.closest('.qb-note-cm')),
+      })`);
+      throw new Error(`${error.message} ${JSON.stringify(stats)}`);
+    });
     await review.screenshot("smoke_note_live_selection.png");
 
     // 验证右上角切换只读阅读模式与切回实时预览编辑模式
@@ -1989,6 +2013,109 @@ async function run() {
     );
     await clearDrawerSearch();
 
+    // 跨分组多选与底部暖纸浮岛全链路回归：常态无卡片勾选槽，进入多选后跨组持续选择、批量复制、批量扔进废纸篓与整批撤销
+    await review.evalJson(`document.querySelector('[data-drawer-group-name="AI 提示词"]').click()`);
+    await waitFor(
+      () => review.evalJson(`Boolean(document.querySelector('[data-drawer-card-id="${firstMovedCardId}"]')) &&
+        !document.querySelector('[data-card-select-btn="${firstMovedCardId}"]')`),
+      { timeoutMs: 3_000, label: "AI 提示词 hides card selection checkbox when not in selection mode" },
+    );
+    await review.evalJson(`document.querySelector('[data-drawer-multiselect-btn="true"]').click()`);
+    await waitFor(
+      () => review.evalJson(`Boolean(document.querySelector('[data-card-select-btn="${firstMovedCardId}"]'))`),
+      { timeoutMs: 3_000, label: "AI 提示词 shows card selection checkbox after entering selection mode" },
+    );
+    await review.evalJson(`document.querySelector('[data-card-select-btn="${firstMovedCardId}"]').click()`);
+    await waitFor(
+      () => review.evalJson(`document.querySelector('[data-batch-dock="true"] [data-batch-count="true"]')?.textContent.trim() === '1'`),
+      { timeoutMs: 3_000, label: "floating batch dock appears with 1 selected card" },
+    );
+
+    await setSidebarSearch("miboNoMatches1218");
+    await waitFor(
+      () => review.evalJson(`!document.querySelector('[data-drawer-card-id]') &&
+        document.querySelector('[data-batch-count]')?.textContent.trim() === '1'`),
+      { timeoutMs: 3000, label: "filter preserves selection without any matching cards" },
+    );
+    if (await review.evalJson(`document.querySelector('[data-batch-dock]').innerText.includes('含跨组')`)) {
+      throw new Error("Filtering a single group must not invent a cross-group selection");
+    }
+    await clearDrawerSearch();
+    // 切到「问题排查」验证跨组不丢已选，并直接单击卡片主体加选第 2 条
+    await review.evalJson(`document.querySelector('[data-drawer-group-name="问题排查"]').click()`);
+    await waitFor(
+      () => review.evalJson(`document.querySelector('[data-batch-dock="true"]')?.innerText.includes('含跨组 1') &&
+        Boolean(document.querySelector('[data-drawer-card-id="${secondCardId}"]'))`),
+      { timeoutMs: 3_000, label: "cross-group selection persists when switching to another group" },
+    );
+    await review.evalJson(`document.querySelector('[data-drawer-card-id="${secondCardId}"]').click()`);
+    await waitFor(
+      () => review.evalJson(`document.querySelector('[data-batch-dock="true"] [data-batch-count="true"]')?.textContent.trim() === '2'`),
+      { timeoutMs: 3_000, label: "clicking second card in selection mode increments selected count to 2" },
+    );
+
+    // 验证批量复制原话与批量标星（并检验星标钮与多选钮等高等字号对齐）
+    await review.evalJson(`document.querySelector('[data-batch-copy-trigger="true"]').click()`);
+    await waitFor(
+      () => review.evalJson(`Boolean(document.querySelector('[data-batch-copy-mode="raw"]'))`),
+      { timeoutMs: 2_000, label: "batch copy popover opens" },
+    );
+    await review.evalJson(`document.querySelector('[data-batch-copy-mode="raw"]').click()`);
+    await waitFor(
+      () => review.evalJson(`document.body.innerText.includes('已复制 2 条原话')`),
+      { timeoutMs: 3_000, label: "batch copy raw shows honest count toast" },
+    );
+    const batchRaw = readClipboardText().replaceAll("\r\n", "\n").trim();
+    if (batchRaw !== `1. ${recordsEditText}\n\n2. ${drawerSecondRecord.text}`) {
+      throw new Error("Batch clipboard must contain only the selected original texts in selection order");
+    }
+    await review.evalJson(`document.querySelector('[data-batch-star-btn="true"]').click()`);
+    await waitFor(
+      () => review.evalJson(`Boolean(document.querySelector('[data-drawer-star-filter="true"]')) &&
+        Boolean(document.querySelector('[data-drawer-multiselect-btn="true"]'))`),
+      { timeoutMs: 3_000, label: "batch star activates header star filter alongside multiselect button" },
+    );
+    const headerToolsAlign = await review.evalJson(`(() => {
+      const star = document.querySelector('[data-drawer-star-filter="true"]');
+      const multi = document.querySelector('[data-drawer-multiselect-btn="true"]');
+      if (!star || !multi) return { ok: false };
+      const sRect = star.getBoundingClientRect();
+      const mRect = multi.getBoundingClientRect();
+      const sStyle = getComputedStyle(star);
+      const mStyle = getComputedStyle(multi);
+      return {
+        ok: Math.abs(sRect.top - mRect.top) <= 0.5 &&
+          Math.abs(sRect.height - mRect.height) <= 0.5 &&
+          sStyle.fontSize === mStyle.fontSize,
+        sRect: { top: sRect.top, h: sRect.height, font: sStyle.fontSize },
+        mRect: { top: mRect.top, h: mRect.height, font: mStyle.fontSize },
+      };
+    })()`);
+    if (!headerToolsAlign.ok) {
+      throw new Error(`Header star & multiselect alignment check failed: ${JSON.stringify(headerToolsAlign)}`);
+    }
+    // 取消刚刚批量加上的星标保持后续用例基线一致
+    await review.evalJson(`document.querySelector('[data-batch-star-btn="true"]').click()`);
+    await waitFor(
+      () => review.evalJson(`!document.querySelector('[data-drawer-star-filter="true"]')`),
+      { timeoutMs: 3_000, label: "batch unstar clears star filter" },
+    );
+
+    // 批量扔进废纸篓 + 整批撤销回原分组
+    await review.evalJson(`document.querySelector('[data-batch-trash-btn="true"]').click()`);
+    await waitFor(
+      () => review.evalJson(`!document.querySelector('[data-batch-dock="true"]') &&
+        document.querySelector('.qb-undo-toast [role="status"]')?.textContent?.includes('已将 2 条扔进废纸篓')`),
+      { timeoutMs: 3_000, label: "batch trash clears dock and shows batch undo toast" },
+    );
+    await review.evalJson(`document.querySelector('.qb-undo-toast button')?.click()`);
+    await waitFor(
+      () => review.evalJson(`document.querySelector('[data-drawer-group-name="AI 提示词"] [data-drawer-group-badge]')?.textContent.trim() === '1' &&
+        document.querySelector('[data-drawer-group-name="问题排查"] [data-drawer-group-badge]')?.textContent.trim() === '1'`),
+      { timeoutMs: 3_000, label: "batch undo restores both records to their original groups" },
+    );
+    console.log("[smoke] Cross-group multi-select, batch copy/star/trash/undo, and header tool alignment verified.");
+
     // 验证「未分组」与自定义分组均可拖拽换序。
     const initialDrawerOrder = await review.evalJson(`Array.from(document.querySelectorAll('[data-drawer-bucket-item]')).map((el) => el.getAttribute('data-drawer-bucket-item'))`);
     if (initialDrawerOrder.length >= 3) {
@@ -2198,6 +2325,10 @@ async function run() {
         !document.body.innerText.includes(${JSON.stringify(deletedRecordText)})`),
       { timeoutMs: 6_000, label: "trash undo toast disappears after fading" },
     );
+    const expiredUndoIgnored = await review.evalJson(`window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'z', ctrlKey: true, cancelable: true,
+    }))`);
+    if (!expiredUndoIgnored) throw new Error("Expired trash undo must not consume Ctrl+Z");
     // 从右翼底部废纸篓通栏同台进入废纸篓视图（右翼保留、废纸篓选中态为整栏轻脊），打开居中只读浮笺并恢复到草稿
     await review.evalJson(`document.querySelector('[data-drawer-trash-btn="true"]').click()`);
     await waitFor(
@@ -2214,13 +2345,33 @@ async function run() {
         !document.querySelector('[data-trash-card-id]') && document.body.innerText.includes('没有匹配的废稿')`),
       { timeoutMs: 3_000, label: "group name alone does not match its record in trash search" },
     );
+    await clickButtonByText("清空纸篓（全部 1 条）", true);
+    await waitFor(
+      () => review.evalJson(`document.body.innerText.includes('确认永久清空全部 1 条')`),
+      { timeoutMs: 3000, label: "empty-trash confirmation counts even filtered-out records" },
+    );
+    await clickButtonByText("取消", true);
     await setSidebarSearch(deletedRecordText);
     await waitFor(
       () => review.evalJson(`${sidebarSearch}?.value === ${JSON.stringify(deletedRecordText)} &&
         document.querySelector('[data-trash-card-id]')?.textContent.includes(${JSON.stringify(deletedRecordText)})`),
       { timeoutMs: 3_000, label: "record text still matches in trash search" },
     );
+    await review.evalJson(`document.querySelector('[data-drawer-multiselect-btn]').click()`);
+    await waitFor(() => review.evalJson(`Boolean(document.querySelector('[data-card-select-btn]'))`));
+    await review.evalJson(`document.querySelector('[data-card-select-btn]').click()`);
+    await waitFor(() => review.evalJson(`Boolean(document.querySelector('[data-batch-picked-trigger]'))`));
+    await setSidebarSearch(trashGroupName);
+    await waitFor(() => review.evalJson(`!document.querySelector('[data-trash-card-id]')`));
+    await review.evalJson(`document.querySelector('[data-batch-picked-trigger]').click()`);
+    await waitFor(
+      () => review.evalJson(`document.querySelector('[data-batch-picked-popover]')?.textContent.includes(${JSON.stringify(deletedRecordText)}) &&
+        !document.body.innerText.includes("清空纸篓")`),
+      { timeoutMs: 3000, label: "trash selection remains reviewable across searches without global purge" },
+    );
+    await clickButtonByText("取消全选", true);
     await review.evalJson(`document.querySelector('button[aria-label="清空废纸篓搜索"]').click()`);
+    await waitFor(() => review.evalJson(`Boolean(document.querySelector('[data-trash-card-id]'))`));
     await review.evalJson(`(() => {
       const card = Array.from(document.querySelectorAll('[data-trash-card-id]')).find((el) =>
         el.textContent.includes(${JSON.stringify(deletedRecordText)}),
@@ -2256,6 +2407,7 @@ async function run() {
         Boolean(document.querySelector('.qb-search-box input'))`),
       { timeoutMs: 3_000, label: "settings modal opens without destroying underlying records view" },
     );
+    await verifyModalSearchIsolation("settings");
     await review.evalJson(`window.dispatchEvent(new KeyboardEvent('keydown', {
       key: 'Escape', bubbles: true, cancelable: true,
     }))`);
@@ -2373,6 +2525,15 @@ async function run() {
         );
         console.log("[smoke] Company grouping, model de-duplication, access routes and dirty bar verified.");
       }
+      if (navLabel === "笔记导出") {
+        await review.evalJson(`document.querySelector('input[aria-label="本地 Markdown 保存目录"]').focus()`);
+        await review.send("Input.insertText", { text: "different" });
+        await waitFor(
+          () => review.evalJson(`[...document.querySelectorAll('button')].some(b => b.disabled && b.innerText.includes('保存后打开'))`),
+          { timeoutMs: 3000, label: "unsaved path cannot open the old export directory" },
+        );
+        await clickButtonByText("放弃", true);
+      }
       if (navLabel === "快捷键") {
         const sharedStyle = await review.evalJson(`(() => {
           const key = document.querySelector('.qb-shortcut-row kbd');
@@ -2427,6 +2588,30 @@ async function run() {
       () => review.evalJson(`document.documentElement.dataset.theme === 'light'
         && !document.querySelector('[aria-label="未保存的设置更改"]')`),
       { timeoutMs: 3_000, label: "theme switch back to light without dirty bar" },
+    );
+
+    // 验证跟随系统态下首次点击顶栏主题按钮即立刻翻转明暗，无需点第二次
+    await review.evalJson(`document.querySelector('button[data-theme-option="system"]').click()`);
+    await waitFor(
+      () => review.evalJson(`document.querySelector('button[data-theme-option="system"]')?.getAttribute('data-active') === 'true'`),
+      { timeoutMs: 3_000, label: "theme switched to system before topbar toggle test" },
+    );
+    const systemEffective = await review.evalJson(`document.documentElement.dataset.theme`);
+    const toggledTheme = systemEffective === "dark" ? "light" : "dark";
+    await review.evalJson(`document.querySelector('button[aria-label="切换外观主题"]').click()`);
+    await waitFor(
+      () => review.evalJson(`document.documentElement.dataset.theme === ${JSON.stringify(toggledTheme)}`),
+      { timeoutMs: 3_000, label: "first topbar theme click immediately flips effective theme from system mode" },
+    );
+    await review.evalJson(`document.querySelector('button[aria-label="切换外观主题"]').click()`);
+    await waitFor(
+      () => review.evalJson(`document.documentElement.dataset.theme === ${JSON.stringify(systemEffective)}`),
+      { timeoutMs: 3_000, label: "second topbar theme click immediately flips theme back" },
+    );
+    await review.evalJson(`document.querySelector('button[data-theme-option="light"]').click()`);
+    await waitFor(
+      () => review.evalJson(`document.documentElement.dataset.theme === 'light'`),
+      { timeoutMs: 3_000, label: "restore light theme after topbar toggle check" },
     );
 
     await review.evalJson(`document.querySelector('button[data-reveal-mode="afterCapture"]').click()`);

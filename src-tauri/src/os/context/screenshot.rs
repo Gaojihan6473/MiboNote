@@ -4,6 +4,9 @@ use image::imageops::FilterType;
 use image::{DynamicImage, GenericImageView, RgbImage};
 use std::io::Cursor;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const IMAGE_DRAFT_TTL: Duration = Duration::from_secs(180);
 
 pub const MAX_IMAGE_EDGE_PX: u32 = 1280;
 const JPEG_QUALITY: u8 = 82;
@@ -38,9 +41,25 @@ pub struct CaptureScreenshotState {
     pub attached_original: Option<CapturedImage>,
     pub attached: Option<CapturedImage>,
     pub is_cropped: bool,
+    draft_saved_at: Option<Instant>,
 }
 
 impl CaptureScreenshotState {
+    pub fn keep_draft(&mut self) {
+        self.clear_staged();
+        self.draft_saved_at = Some(Instant::now());
+    }
+
+    pub fn reopen_draft(&mut self, now: Instant) {
+        if self
+            .draft_saved_at
+            .take()
+            .is_some_and(|saved| now.duration_since(saved) >= IMAGE_DRAFT_TTL)
+        {
+            self.clear_attached();
+        }
+    }
+
     pub fn has_staged(&self) -> bool {
         self.staged_window.is_some() || self.staged_raw.is_some()
     }
@@ -83,6 +102,7 @@ impl CaptureScreenshotState {
     }
 
     pub fn clear_attached(&mut self) {
+        self.draft_saved_at = None;
         self.attached_original = None;
         self.attached = None;
         self.is_cropped = false;
@@ -464,6 +484,18 @@ mod tests {
 
         let err = crop_jpeg_normalized(&big, 0.0, 0.0, 0.001, 0.001);
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn image_only_draft_expires_including_uncropped_original() {
+        let mut st = CaptureScreenshotState::default();
+        st.attach_custom(sample_image(100, 100));
+        st.keep_draft();
+        st.reopen_draft(Instant::now());
+        assert!(st.attached.is_some());
+        st.keep_draft();
+        st.reopen_draft(Instant::now() + IMAGE_DRAFT_TTL);
+        assert!(st.attached.is_none() && st.attached_original.is_none());
     }
 
     #[test]

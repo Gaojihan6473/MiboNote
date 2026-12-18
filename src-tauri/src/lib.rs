@@ -167,7 +167,9 @@ pub(crate) fn trigger_capture(app: &AppHandle, state: &AppState) {
     }
     let request = CaptureRequest;
 
-    if is_app_window_foreground(app, "beacon-review") {
+    let from_review = is_app_window_foreground(app, "beacon-review");
+    focus::CAPTURE_FROM_REVIEW.store(from_review, Ordering::Release);
+    if from_review {
         show_capture(app, state, CaptureSessionContext::default(), None, 0, start);
         return;
     }
@@ -257,6 +259,7 @@ fn show_capture(
         .wrapping_add(1);
 
     let staged_encode_job = if let Ok(mut shot) = state.capture_screenshot.lock() {
+        shot.reopen_draft(Instant::now());
         // 保留草稿暂存期已附带的图片（如有），同时刷新本次触发的最新窗口预缓原始帧
         let (shot_gen, raw_arc) = shot.set_staged_raw(staged_raw);
         commands::sync_screenshot_meta(&mut ctx, &shot);
@@ -432,9 +435,11 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 let state = app.state::<AppState>();
                 if let Ok(mut settings) = state.db.get_settings() {
                     settings.capture_paused = !settings.capture_paused;
-                    CAPTURE_PAUSED.store(settings.capture_paused, Ordering::Release);
-                    let _ = state.db.save_settings(&settings);
-                    reveal_gate::evaluate_and_emit(app, &state.db);
+                    if state.db.save_settings(&settings).is_ok() {
+                        CAPTURE_PAUSED.store(settings.capture_paused, Ordering::Release);
+                        let _ = app.emit("beacon:capture-paused-changed", settings.capture_paused);
+                        reveal_gate::evaluate_and_emit(app, &state.db);
+                    }
                 }
             }
             "quit" => {
@@ -888,6 +893,14 @@ pub fn run() {
             commands::restore_from_trash,
             commands::permanently_delete_beacon,
             commands::empty_trash,
+            commands::batch_move_beacons_to_group,
+            commands::batch_move_beacons_to_draft,
+            commands::batch_set_beacons_starred,
+            commands::batch_trash_beacons,
+            commands::batch_undo_trash_beacons,
+            commands::batch_restore_from_trash,
+            commands::batch_permanently_delete_beacons,
+            commands::batch_copy_beacons,
             commands::save_user_note,
             commands::save_beacon_text,
             commands::save_beacon_tags,

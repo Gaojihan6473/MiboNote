@@ -538,6 +538,23 @@ pub struct ExportResult {
     pub file_path: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BatchCopyMode {
+    Raw,
+    Context,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchCopyPayload {
+    pub text: String,
+    pub record_count: usize,
+    pub missing_raw_count: usize,
+    pub image_count: usize,
+    pub missing_record_ids: Vec<i64>,
+}
+
 #[derive(Debug, Clone)]
 pub struct QueuedBeacon {
     pub id: i64,

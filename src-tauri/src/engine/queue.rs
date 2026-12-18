@@ -129,21 +129,23 @@ pub fn spawn_inference_worker(
             let mut processed_any = false;
 
             // 1) 优先处理常规 queued 队列（新捕获 / 手动重算 / 补词重算）
-            if let Ok(Some(beacon)) = db.claim_next_queued() {
-                if let Some((_attempts, ready_at)) = retries.get(&beacon.id) {
-                    if now < *ready_at {
-                        let _ = db.requeue_beacon(beacon.id);
-                        let woke_by_notify = tokio::select! {
-                            _ = notify.notified() => true,
-                            _ = tokio::time::sleep(Duration::from_secs(5)) => false,
-                        };
-                        if woke_by_notify {
-                            in_place_paused = false;
-                            in_place_skipped.clear();
-                            in_place_retries.clear();
-                        }
-                        continue;
+            let cooling = retries
+                .iter()
+                .filter_map(|(&id, &(_, ready_at))| (now < ready_at).then_some(id))
+                .collect();
+            let auto_allowed = settings.ai_generate_mode == AiGenerateMode::Auto
+                && db
+                    .count_analyses_today()
+                    .is_ok_and(|count| count < settings.daily_ai_limit as usize);
+            if let Ok(Some(beacon)) = db.claim_eligible_queued(&cooling) {
+                // 入队后可能达到当日上限或已切换到手动。显式重试、重算不受自动限额影响。
+                if !auto_allowed && beacon.user_hint.is_none() {
+                    retries.remove(&beacon.id);
+                    if let Ok(true) = db.mark_beacon_ready_without_analysis(beacon.id) {
+                        reveal_gate::evaluate_and_emit(&app, &db);
+                        let _ = app.emit("beacon:data-changed", ());
                     }
+                    continue;
                 }
 
                 processed_any = true;
@@ -226,10 +228,7 @@ pub fn spawn_inference_worker(
                         }
                     }
                 }
-            } else if !in_place_paused
-                && settings.ai_generate_mode == AiGenerateMode::Auto
-                && db.count_analyses_today().unwrap_or(0) < settings.daily_ai_limit as usize
-            {
+            } else if !in_place_paused && auto_allowed {
                 // 2) 常规队列空闲且为自动模式未超当日上限时：对尚在「待批阅」且缺 AI 线索的记录做无闪烁原位补算
                 let mut skip_ids: Vec<i64> = in_place_skipped.iter().copied().collect();
                 for (&id, &(_attempts, ready_at)) in &in_place_retries {

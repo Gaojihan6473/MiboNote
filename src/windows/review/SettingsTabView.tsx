@@ -16,7 +16,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
   AiGenerateMode,
   ApiKeyStatus,
@@ -343,6 +343,22 @@ export function SettingsTabView({
 
   const initializedRef = useRef(false);
 
+  const modelTestVersion = useRef(0);
+  const voiceTestVersion = useRef(0);
+
+  // Editing a test input invalidates both displayed and still pending results.
+  useLayoutEffect(() => {
+    modelTestVersion.current++;
+    setTestResult(null);
+    setTesting(false);
+  }, [draft?.llmBaseUrl, draft?.llmModel, apiKeyInput, apiKeyStatus]);
+
+  useLayoutEffect(() => {
+    voiceTestVersion.current++;
+    setVoiceTestResult(null);
+    setTestingVoice(false);
+  }, [draft?.voiceAppId, voiceApiKeyInput, voiceApiSecretInput, voiceCredentialStatus]);
+
   const resetDraftFromSettings = useCallback((source: AppSettings) => {
     setDraft(source);
     setPresetChoice(null);
@@ -377,6 +393,13 @@ export function SettingsTabView({
     // 主题即时持久化更新时，同步草稿主题而不覆盖其他正在编辑的未保存字段
     setDraft((prev) => (prev ? { ...prev, theme: settings.theme } : settings));
   }, [resetDraftFromSettings, settings]);
+
+  const capturePaused = settings?.capturePaused;
+  useEffect(() => {
+    if (capturePaused !== undefined) {
+      setDraft((prev) => prev ? { ...prev, capturePaused } : prev);
+    }
+  }, [capturePaused]);
 
   const isDirty = useMemo(() => {
     if (!settings || !draft) return false;
@@ -450,6 +473,7 @@ export function SettingsTabView({
 
   const handleTest = async () => {
     if (!draft) return;
+    const version = ++modelTestVersion.current;
     setTesting(true);
     setTestResult(null);
     try {
@@ -458,16 +482,17 @@ export function SettingsTabView({
         draft.llmModel,
         apiKeyInput.trim() || undefined,
       );
-      setTestResult(res);
+      if (version === modelTestVersion.current) setTestResult(res);
     } catch (err) {
-      setTestResult({ ok: false, latencyMs: 0, message: `测试异常：${String(err)}` });
+      if (version === modelTestVersion.current) setTestResult({ ok: false, latencyMs: 0, message: `测试异常：${String(err)}` });
     } finally {
-      setTesting(false);
+      if (version === modelTestVersion.current) setTesting(false);
     }
   };
 
   const handleTestVoice = async () => {
     if (!draft) return;
+    const version = ++voiceTestVersion.current;
     setTestingVoice(true);
     setVoiceTestResult(null);
     try {
@@ -476,11 +501,11 @@ export function SettingsTabView({
         voiceApiKeyInput.trim() || undefined,
         voiceApiSecretInput.trim() || undefined,
       );
-      setVoiceTestResult(res);
+      if (version === voiceTestVersion.current) setVoiceTestResult(res);
     } catch (err) {
-      setVoiceTestResult({ ok: false, latencyMs: 0, message: `测试异常：${String(err)}` });
+      if (version === voiceTestVersion.current) setVoiceTestResult({ ok: false, latencyMs: 0, message: `测试异常：${String(err)}` });
     } finally {
-      setTestingVoice(false);
+      if (version === voiceTestVersion.current) setTestingVoice(false);
     }
   };
 
@@ -1287,11 +1312,13 @@ export function SettingsTabView({
               />
               <button
                 type="button"
+                disabled={!draft.exportDir.trim() || draft.exportDir.trim() !== settings?.exportDir.trim()}
+                title={draft.exportDir.trim() !== settings?.exportDir.trim() ? "请先保存目录更改" : undefined}
                 onClick={() => void onOpenExportDir()}
                 className="qb-ctrl-btn w-[96px] shrink-0 px-3"
               >
                 <FolderOpen size={14} />
-                <span>打开目录</span>
+                <span>{draft.exportDir.trim() !== settings?.exportDir.trim() ? "保存后打开" : "打开目录"}</span>
               </button>
             </div>
           </SettingGridRow>

@@ -1,6 +1,6 @@
 # Mibo Note 版本路线与进度
 
-> **2026-12-14 更新** · 最新公开预发布版 [v0.2.8](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.8) · 当前观察 **v0.2.8** · 下一目标 **v0.2.9**
+> **2026-12-18 更新** · 最新公开预发布版 [v0.2.8](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.8) · 当前迭代 **v0.2.9** · 下一目标 **v0.3.0**
 
 当前优先验收桌面交互，观察草稿沉降后能否可靠找回。版本计划、任务进度和发布状态统一在这里维护。需求见 [PRD](mibo_prd.md)，实现约束见 [TRD](mibo_trd.md)，取舍原则见 [产品哲学](mibo_philosophy.md)。
 
@@ -13,47 +13,35 @@
 | v0.3.x · 开放与连接 | 授权本机助手或脚本按需读取材料 | 已规划 |
 | v0.4.x · 智能增强 | 忘记原词时找回材料，比较或折叠多条记录 | 待验证 |
 
-参考[语义化版本的初始开发阶段](https://semver.org/lang/zh-CN/)，QB 采用自己的 `v0.y.z` 约定。引入独立调用入口或改变主要工作方式时递增次版本 `y`，修订号 `z` 归零。同一工作流内的增量交付、兼容增强与修复递增 `z`。观察期不单独占用版本号。
+参考[语义化版本的初始开发阶段](https://semver.org/lang/zh-CN/)，Mibo Note 采用自己的 `v0.y.z` 约定。引入独立调用入口或改变主要工作方式时递增次版本 `y`，修订号 `z` 归零。同一工作流内的增量交付、兼容增强与修复递增 `z`。观察期不单独占用版本号。
 
 ## 当前迭代
 
-### v0.2.8 · 桌面交互打磨与响应提速
+### v0.2.9 · 跨分组多选与上下文交付
+
+用户从草稿、抽屉或跨分组搜索中挑选多条记录，一次性完成批量整理或按序复制原话与现场，全程无需 AI、不改写未读与沉降态。见 [PRD §2.4 / §4.3](mibo_prd.md#material-handoff) 和 [TRD §6.1](mibo_trd.md#read-model)。本轮不扩展导出模板、AI 汇总模式或材料编辑器，整库备份单独评估。
 
 **工作区实现** · 勾选只表示已有对应代码。验收与发布分开记录。
 
-- [x] 2026-12-14 修复[双击右 Alt 首次提示](src/shared/useFirstHint.ts)在鼠标移离右缘后未经点击就永久消失的问题：对 `capture` 提示启用显式确认模式，仅在点击气泡或实际执行双击右 `Alt`（`beacon:hotkey-capture`）时才持久化关闭，同时将[气泡垂直保活半高](src-tauri/src/os/edge_probe.rs)从 18px 放宽至 28px。
-- [x] 2026-12-14 全面切换包名与运行标识为 **Mibo Note**（`productName: Mibo Note`、`identifier: com.mibo.note`、`mibo-note.exe`、`mibo-note.db`、`Mibo Note` 凭据服务、`MiboNote-YYYY-Www.md` 周度导出与 `mibo.hint.*`），并新增首次启动[旧库 WAL 无损合并迁移与凭据兼容回写](src-tauri/src/lib.rs)。
-- [x] 2026-12-14 [开场字标配色](src/styles/global.css)最终按应用主题固定为墨黑和纯白，不采样屏幕。通过 `pnpm tsc --noEmit`、`pnpm build:desktop`、`pnpm test:smoke --screenshots=<目录> --dark-splash --dock-only` 和 `pnpm test:smoke --screenshots=<目录> --light-splash`（首次右 Alt 选区超时，同一构建完整重跑通过）。两主题均逐字检查颜色并用透明截图复核黑白底。
-- [x] 2026-12-14 [开场字标与投影](src/windows/SplashWindow.tsx)统一字重、收拢字距，投影随字标淡出和卡片缩小。两套主题的透明截图均已合成到纯黑和纯白底检查。
-- [x] 2026-12-14 完成九项[界面文案](mibo_prd.md)调整，覆盖记录框、首次引导、搜索、AI 线索、废纸篓、未分组卡片、使用统计和外部 AI 快捷键。保留草稿栏「14 天未动自然沉降至抽屉」，卡片标记改为「自动移入」。
-- [x] 2026-12-13 优化[捕获窗呼出延迟](src-tauri/src/lib.rs)：将 [GDI 原始帧抓取](src-tauri/src/os/context/screenshot.rs) 与 [L1 选区采集](src-tauri/src/os/context/l1_selection.rs)并行执行，耗时的 JPEG 压缩与浏览器地址栏 URL 探测后置到弹窗之后异步完成（附 generation 防串台与按需即时编码），跳过光标不在目标窗口时的无效 `ElementFromPoint`，并将[无选区剪贴板兜底超时](src-tauri/src/os/context/clipboard_probe.rs)从 100ms 收紧至 55ms。
-- [x] 2026-12-13 修复[系统托盘图标](src-tauri/src/lib.rs)左键单击同时弹出菜单并打开主面板的问题（补充 `.show_menu_on_left_click(false)`，改为左键仅打开/聚焦主面板、右键仅弹托盘菜单）。
-- [x] 2026-12-13 [右缘停靠耳片分层克制动效](src/windows/EdgeWindow.tsx)（常驻零扫光与书签微敛、200ms 干脆展开与书签轻探、移去左钮退暗让焦、按下轻压、捕获落签轻扫光）。
+- [x] 2026-12-18 复用工作台与跨分组搜索，实现跨分组纸页多选与底部「实体纸夹托盘」浮岛（微缩错层纸卡与首条/跨组摘要、无高亮平权轻分体直出复制钮并记忆格式、`移至` 补齐展开箭头、四段语义分隔、`全选本页` 归位至列表顶栏仅多于 1 条时显现、顶栏 `退出多选` 与右翼 `已选 N` 中性弱化去橙色噪音、整叠拖拽落组与废纸篓、废纸篓内批量恢复与二次确认永久删除）
+- [x] 2026-12-18 在 Rust 层新增事务化批量整理 IPC（批量移动、标星、软删与整批 5 秒撤销、废纸篓批量恢复与永久删除）及统一按序读模型与批量复制组装器 `format_beacons_for_copy`（排除 AI 线索，诚实回报缺失原话与未携带截图条数，供后续 v0.3.0 只读 CLI 复用）
+- [x] 2026-12-18 全流程体验修复落地：捕获草稿与截图过期、提交错误与焦点、暂停同步、模型测试结果失效、队列退避与自动限额、Markdown 附件和重导保护、弹窗键盘隔离、选择与删除范围见 [PRD §2](mibo_prd.md) 和 [TRD §2](mibo_trd.md)
+- [ ] （暂缓至后续评估）预览分享范围，连同选区、来源和实际截图封装交付材料，列明缺失项
 
 **交付验收** · 按 [开发门禁](AGENTS.md) 和 [TRD 第 5 节](mibo_trd.md) 核对同一交付提交。
 
-- [x] 前端类型检查与 Rust 格式、静态检查、单元测试通过（`pnpm tsc --noEmit`、`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test` 52 通过 / 1 项讯飞实连忽略，含旧库 WAL 合并迁移单测）
-- [x] 更新桌面 Release（`mibo-note.exe` `0.2.8`，SHA-256 `CD9F3DAC2833F1FFF7EACEC0A489FA4EA85F617C04698B208DE7C96117E4CE9E`）与桌面快捷方式
-- [x] 构建 Windows 安装包 `Mibo.Note_0.2.8_x64-setup.exe`（本地产物 `Mibo Note_0.2.8_x64-setup.exe`，SHA-256 `97166625C536AD55AB30D8BC256FF5AA939312DF017421BE8B2C8843897C8584`），核验包内 `mibo-note.exe` 版本 `0.2.8` / 产品名 `Mibo Note`（SHA-256 `B79D6A3524A32D000AB027EBD799424D64C449F05F85B0D6F00B52EC83636D56`，与 Release 仅差 3 字节 NSIS 打包标记）并通过完整真机冒烟
-- [x] 核对远端提交 `4a6442d`、公开发布页 [v0.2.8](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.8)、匿名下载 SHA-256（`97166625c536ad55ab30d8bc256ff5aa939312df017421be8b2c8843897c8584`）与 [README](README.md) 下载入口
+- [ ] 前端类型检查与 Rust 格式、静态检查、单元测试通过（`pnpm tsc --noEmit`、`cargo fmt --all --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`）
+- [ ] 更新桌面 Release（`mibo-note.exe` `0.2.9`）与桌面快捷方式
+- [ ] 构建 Windows 安装包 `Mibo.Note_0.2.9_x64-setup.exe`，核验包内 `mibo-note.exe` 版本 `0.2.9` / SHA-256 并通过完整真机冒烟
+- [ ] 核对远端交付提交、公开发布页 [v0.2.9](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.9)、匿名下载 SHA-256 与 [README](README.md) 下载入口
 
 **产品观察** · 按 [PRD §4.2](mibo_prd.md#desktop-validation) 单独跟踪。起始日期与样本待记录，公开发布不代表观察完成。
 
-- [ ] 第 1–7 天记录捕获、焦点恢复与回顾中的打断
+- [ ] 第 1–7 天记录捕获、焦点恢复、多应用切换、真实云端限流/磁盘异常与回顾中的打断
 - [ ] 第 15–21 天找回满 14 天未动的普通及星标草稿，核对现场与批注
 - [ ] 总结失败路径和下一步调整。无合格样本时延长观察
 
 ## 后续迭代
-
-### v0.2.9 · 上下文交付
-
-用户选好几条记录，QB 把原话和现场一起交给下一项工作。全程无需 AI，材料可直接核对。见 [PRD §4.3](mibo_prd.md#material-handoff) 和 [TRD §6.1](mibo_trd.md#read-model)。
-
-- [ ] 复用工作台与跨分组搜索，多选记录并批量复制原话或上下文
-- [ ] 预览分享范围，连同选区、来源和实际截图交付材料，列明缺失项
-- [ ] 在 Rust 层统一按标识读取和组合材料，验证桌面端与后续 CLI 可复用同一份数据
-
-本轮不扩展导出模板、AI 汇总模式或材料编辑器。整库备份单独评估。
 
 ### v0.3.0 · 只读 CLI
 

@@ -10,6 +10,7 @@ import { applyTheme, readInitialThemeMode, resolveEffectiveTheme, subscribeSyste
 import type {
   ApiKeyStatus,
   AppSettings,
+  BatchCopyMode,
   BeaconRecordItem,
   DrawerGroupItem,
   DrawerGroupPalette,
@@ -87,7 +88,7 @@ export function ReviewWindow() {
   const [loading, setLoading] = useState(true);
   const [showLoadingHint, setShowLoadingHint] = useState(false);
 
-  const [lastTrashedUndoId, setLastTrashedUndoId] = useState<number | null>(null);
+  const trashUndo = useRef<{ ids: number[]; expires: number } | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [busyAction, setBusyAction] = useState(false);
 
@@ -228,6 +229,9 @@ export function ReviewWindow() {
         }
       }),
       ipc.onReviewMaximizedChanged((maximized) => setIsMaximized(maximized)),
+      ipc.onCapturePausedChanged((capturePaused) => {
+        setSettings((prev) => prev && prev.capturePaused !== capturePaused ? { ...prev, capturePaused } : prev);
+      }),
       ipc.onDataChanged(() => {
         void refreshData();
       }),
@@ -346,6 +350,84 @@ export function ReviewWindow() {
     [refreshData, showToast],
   );
 
+  const handleBatchMoveBeaconsToGroup = useCallback(
+    async (beaconIds: number[], groupId: number | null, label: string) => {
+      if (beaconIds.length === 0) return;
+      try {
+        const moved = await ipc.batchMoveBeaconsToGroup(beaconIds, groupId);
+        await refreshData();
+        if (moved > 0) {
+          showToast(`已将 ${moved} 条移入「${label}」`);
+        }
+      } catch (err) {
+        showToast(`批量移动失败：${String(err)}`);
+        throw err;
+      }
+    },
+    [refreshData, showToast],
+  );
+
+  const handleBatchMoveBeaconsToDraft = useCallback(
+    async (beaconIds: number[]) => {
+      if (beaconIds.length === 0) return;
+      try {
+        const moved = await ipc.batchMoveBeaconsToDraft(beaconIds);
+        await refreshData();
+        if (moved > 0) {
+          showToast(`已将 ${moved} 条移回「草稿」`);
+        }
+      } catch (err) {
+        showToast(`批量移回草稿失败：${String(err)}`);
+        throw err;
+      }
+    },
+    [refreshData, showToast],
+  );
+
+  const handleBatchSetBeaconsStarred = useCallback(
+    async (beaconIds: number[], starred: boolean) => {
+      if (beaconIds.length === 0) return;
+      try {
+        const updated = await ipc.batchSetBeaconsStarred(beaconIds, starred);
+        await refreshData();
+        if (updated > 0) {
+          showToast(starred ? `已标星 ${updated} 条记录` : `已取消 ${updated} 条星标`);
+        }
+      } catch (err) {
+        showToast(`${starred ? "批量标星" : "批量取消星标"}失败：${String(err)}`);
+      }
+    },
+    [refreshData, showToast],
+  );
+
+  const handleBatchCopyBeacons = useCallback(
+    async (beaconIds: number[], mode: BatchCopyMode) => {
+      if (beaconIds.length === 0) return;
+      try {
+        const res = await ipc.batchCopyBeacons(beaconIds, mode);
+        const notes: string[] = [];
+        if (res.missingRawCount > 0) {
+          notes.push(`${res.missingRawCount} 条无原话已标明`);
+        }
+        if (mode === "context" && res.imageCount > 0) {
+          notes.push(`${res.imageCount} 条含截图需另行添加`);
+        }
+        if (res.missingRecordIds.length > 0) {
+          notes.push(`${res.missingRecordIds.length} 条已不存在`);
+        }
+        const suffix = notes.length > 0 ? `（${notes.join("，")}）` : "";
+        showToast(
+          mode === "raw"
+            ? `已复制 ${res.recordCount} 条原话${suffix}`
+            : `已复制 ${res.recordCount} 条上下文${suffix}`,
+        );
+      } catch (err) {
+        showToast(`批量复制失败：${String(err)}`);
+      }
+    },
+    [showToast],
+  );
+
   const handleReorderDrawerGroups = useCallback(
     async (bucketOrder: (number | null)[]) => {
       const nextUnfiledIdx = bucketOrder.indexOf(null);
@@ -399,20 +481,35 @@ export function ReviewWindow() {
   );
 
   const handleUndoTrash = useCallback(async () => {
-    if (lastTrashedUndoId === null || busyAction) return;
+    const pending = trashUndo.current;
+    if (!pending || busyAction || performance.now() >= pending.expires) return;
+    trashUndo.current = null;
     setBusyAction(true);
-    const restoreId = lastTrashedUndoId;
+    const restoreIds = pending.ids;
     try {
-      await ipc.undoTrashBeacon(restoreId);
-      setLastTrashedUndoId(null);
+      const restored =
+        restoreIds.length === 1
+          ? (await ipc.undoTrashBeacon(restoreIds[0]), 1)
+          : await ipc.batchUndoTrashBeacons(restoreIds);
       await refreshData();
-      showToast("已撤销扔进废纸篓");
+      showToast(restored > 1 ? `已撤销扔进废纸篓（${restored} 条）` : "已撤销扔进废纸篓");
     } catch (err) {
       showToast(`撤销失败：${String(err)}`);
     } finally {
       setBusyAction(false);
     }
-  }, [busyAction, lastTrashedUndoId, refreshData, showToast]);
+  }, [busyAction, refreshData, showToast]);
+
+  const offerTrashUndo = useCallback((ids: number[], message: string) => {
+    const durationMs = 5000;
+    trashUndo.current = { ids, expires: performance.now() + durationMs };
+    showToast(message, {
+      actionLabel: "撤销",
+      fadeOnTimeout: true,
+      durationMs,
+      onAction: () => void handleUndoTrash(),
+    });
+  }, [handleUndoTrash, showToast]);
 
   const queueRecordSave = useCallback(
     (beaconId: number, save: () => Promise<void>) => {
@@ -577,26 +674,73 @@ export function ReviewWindow() {
       try {
         await pendingRecordSaves.current.get(id);
         await ipc.trashBeacon(id);
-        setLastTrashedUndoId(id);
         await refreshData();
-        showToast("已扔进废纸篓", {
-          actionLabel: "撤销",
-          fadeOnTimeout: true,
-          onAction: () => {
-            void ipc.undoTrashBeacon(id).then(() => {
-              setLastTrashedUndoId(null);
-              void refreshData();
-              showToast("已撤销扔进废纸篓");
-            });
-          },
-        });
+        offerTrashUndo([id], "已扔进废纸篓");
       } catch (err) {
         showToast(`移入废纸篓失败：${String(err)}`);
       } finally {
         setBusyAction(false);
       }
     },
-    [busyAction, refreshData, showToast],
+    [busyAction, offerTrashUndo, refreshData, showToast],
+  );
+
+  const handleBatchTrashBeacons = useCallback(
+    async (ids: number[]) => {
+      if (ids.length === 0) return;
+      if (busyAction) {
+        showToast("正在处理上一项操作，请稍后重试");
+        throw new Error("操作未完成");
+      }
+      setBusyAction(true);
+      try {
+        await Promise.all(ids.map((id) => pendingRecordSaves.current.get(id)));
+        const trashedIds = await ipc.batchTrashBeacons(ids);
+        if (trashedIds.length === 0) throw new Error("未找到可移入废纸篓的记录");
+        await refreshData();
+        offerTrashUndo(trashedIds, `已将 ${trashedIds.length} 条扔进废纸篓`);
+      } catch (err) {
+        showToast(`批量移入废纸篓失败：${String(err)}`);
+        throw err;
+      } finally {
+        setBusyAction(false);
+      }
+    },
+    [busyAction, offerTrashUndo, refreshData, showToast],
+  );
+
+  const handleBatchRestoreFromTrash = useCallback(
+    async (ids: number[]) => {
+      if (ids.length === 0) return;
+      try {
+        const restored = await ipc.batchRestoreFromTrash(ids);
+        await refreshData();
+        if (restored > 0) {
+          showToast(`已将 ${restored} 条恢复到草稿`);
+        }
+      } catch (err) {
+        showToast(`批量恢复到草稿失败：${String(err)}`);
+        throw err;
+      }
+    },
+    [refreshData, showToast],
+  );
+
+  const handleBatchPermanentlyDelete = useCallback(
+    async (ids: number[]) => {
+      if (ids.length === 0) return;
+      try {
+        const removed = await ipc.batchPermanentlyDeleteBeacons(ids);
+        await refreshData();
+        if (removed > 0) {
+          showToast(`已永久删除 ${removed} 条记录`);
+        }
+      } catch (err) {
+        showToast(`批量永久删除失败：${String(err)}`);
+        throw err;
+      }
+    },
+    [refreshData, showToast],
   );
 
   const handleRestoreFromTrash = useCallback(
@@ -683,7 +827,13 @@ export function ReviewWindow() {
         return;
       }
       const isUndo = e.key.toLowerCase() === "z";
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && isUndo && lastTrashedUndoId !== null) {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        isUndo &&
+        trashUndo.current && performance.now() < trashUndo.current.expires
+      ) {
         e.preventDefault();
         void handleUndoTrash();
         return;
@@ -703,7 +853,6 @@ export function ReviewWindow() {
     handleCloseReview,
     handleStartBlankDraft,
     handleUndoTrash,
-    lastTrashedUndoId,
     settingsOpen,
   ]);
 
@@ -716,7 +865,7 @@ export function ReviewWindow() {
         setSettings(updated);
         settingsRef.current = updated;
         pendingThemeSave.current = pendingThemeSave.current
-          .then(() => ipc.saveSettings(updated))
+          .then(() => ipc.saveSettings(updated, false))
           .catch((err) => showToast(`切换外观失败：${String(err)}`));
         await pendingThemeSave.current;
       }
@@ -724,9 +873,8 @@ export function ReviewWindow() {
     [showToast],
   );
 
-  const cycleTheme = async () => {
-    const order: ThemeMode[] = ["light", "dark", "system"];
-    const next = order[(order.indexOf(themeMode) + 1) % order.length];
+  const toggleTheme = async () => {
+    const next: ThemeMode = resolveEffectiveTheme(themeMode) === "dark" ? "light" : "dark";
     await handleChangeTheme(next);
   };
 
@@ -738,7 +886,7 @@ export function ReviewWindow() {
     try {
       await pendingThemeSave.current;
       const payload: AppSettings = { ...nextSettings, theme: settingsRef.current?.theme ?? themeMode };
-      await ipc.saveSettings(payload);
+      await ipc.saveSettings(payload, payload.capturePaused !== settings?.capturePaused);
       setSettings(payload);
       let savedSecret = false;
       if (newApiKey) {
@@ -855,11 +1003,11 @@ export function ReviewWindow() {
         >
           <button
             type="button"
-            title={`切换外观主题（当前：${
+            title={`切换为${effectiveTheme === "dark" ? "暖纸" : "深岩"}主题（当前：${
               themeMode === "system" ? "跟随系统" : themeMode === "dark" ? "深岩" : "暖纸"
             }）`}
             aria-label="切换外观主题"
-            onClick={() => void cycleTheme()}
+            onClick={() => void toggleTheme()}
             className="qb-icon-btn h-7 w-7"
             style={{ color: "var(--text-secondary)" }}
           >
@@ -1039,6 +1187,13 @@ export function ReviewWindow() {
           onDeleteDrawerGroup={handleDeleteDrawerGroup}
           onMoveBeaconToGroup={handleMoveBeaconToGroup}
           onMoveBeaconToDraft={handleMoveBeaconToDraft}
+          onBatchMoveBeaconsToGroup={handleBatchMoveBeaconsToGroup}
+          onBatchMoveBeaconsToDraft={handleBatchMoveBeaconsToDraft}
+          onBatchSetBeaconsStarred={handleBatchSetBeaconsStarred}
+          onBatchTrashBeacons={handleBatchTrashBeacons}
+          onBatchRestoreFromTrash={handleBatchRestoreFromTrash}
+          onBatchPermanentlyDelete={handleBatchPermanentlyDelete}
+          onBatchCopyBeacons={handleBatchCopyBeacons}
           onReorderDrawerGroups={handleReorderDrawerGroups}
           onStartBlankDraft={handleStartBlankDraft}
           onCancelBlankDraft={() => setComposingDraft(false)}

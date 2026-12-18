@@ -74,6 +74,9 @@ export function EdgeWindow() {
 
     const unlistenPromises = [
       dockedSubscription,
+      ipc.onCapturePausedChanged((capturePaused) => {
+        if (active) setEdgeState((state) => ({ ...state, capturePaused }));
+      }),
       ipc.onEdgeState((state) => {
         if (active) {
           setEdgeState(state);
@@ -138,13 +141,13 @@ export function EdgeWindow() {
   const paused = docked && edgeState.capturePaused;
   const isLit = docked && edgeState.visualState === "revealed" && edgeState.readyCount > 0 && !paused;
   const showDockAction = hovered && !dragging && !captureOpen;
-  const [showCaptureHint, dismissCaptureHint] = useFirstHint("capture", showDockAction, {
+  const [showCaptureHint, dismissCaptureHint] = useFirstHint("capture", showDockAction && !paused, {
     explicitDismissOnly: true,
   });
   const [handoff, setHandoff] = useState<"idle" | "shrinking" | "grace">("idle");
   const showPanelButton = showDockAction && !showCaptureHint && handoff !== "shrinking";
   // 点击胶囊左侧后，留出横移到面板按钮的时间，不让原生穿透立即收走按钮。
-  const keepHintArea = showDockAction && (showCaptureHint || handoff !== "idle");
+  const keepHintArea = showDockAction && (paused || showCaptureHint || handoff !== "idle");
   useEffect(() => {
     if (handoff === "idle") return;
     if (!showDockAction || panelHovered) {
@@ -241,7 +244,8 @@ export function EdgeWindow() {
     }
 
     if (!cancelled) {
-      void ipc.openCaptureFromEdge();
+      if (paused) void ipc.openReviewWindow("settings");
+      else void ipc.openCaptureFromEdge();
     }
   };
 
@@ -259,7 +263,16 @@ export function EdgeWindow() {
 
   return (
     <div className="relative flex h-full w-full items-center justify-end pr-0">
-      {showDockAction && (showCaptureHint || handoff === "shrinking") ? (
+      {showDockAction && paused ? (
+        <button
+          type="button"
+          className="qb-hint qb-hint-capture"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void ipc.openReviewWindow("settings")}
+        >
+          <span>捕获已暂停 · 打开设置</span>
+        </button>
+      ) : showDockAction && (showCaptureHint || handoff === "shrinking") ? (
         <button
           key="capture-hint"
           type="button"
@@ -340,7 +353,7 @@ export function EdgeWindow() {
       <button
         ref={dockRef}
         type="button"
-        aria-label="认知信标停靠小块（点击展开捕获窗，按住上下拖动）"
+        aria-label={paused ? "捕获已暂停，点击打开设置" : "认知信标停靠小块（点击展开捕获窗，按住上下拖动）"}
         data-docked={docked}
         data-expanded={hovered || dragging}
         data-panel-hovered={isPanelHovered}

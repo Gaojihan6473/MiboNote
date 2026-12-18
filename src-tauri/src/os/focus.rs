@@ -1,6 +1,9 @@
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 static PREV_HWND: AtomicIsize = AtomicIsize::new(0);
+// 工作台关闭后仍需原外部窗口，故单独记录本次捕获的返回目标。
+pub(crate) static CAPTURE_FROM_REVIEW: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(windows)]
 pub fn capture_prev_hwnd() {

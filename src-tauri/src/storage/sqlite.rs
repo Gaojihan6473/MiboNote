@@ -366,29 +366,42 @@ impl Database {
         Ok(changed)
     }
 
-    pub fn claim_next_queued(&self) -> Result<Option<QueuedBeacon>, StorageError> {
+    #[cfg(test)]
+    fn claim_next_queued(&self) -> Result<Option<QueuedBeacon>, StorageError> {
+        self.claim_eligible_queued(&HashSet::new())
+    }
+
+    pub fn claim_eligible_queued(
+        &self,
+        cooling: &HashSet<i64>,
+    ) -> Result<Option<QueuedBeacon>, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
-        let next: Option<QueuedBeacon> = conn
-            .query_row(
+        let next = {
+            let mut stmt = conn.prepare(
                 "SELECT id, raw_input, input_mode, context_source, context_text, image_path, pending_hint
-                 FROM beacons
-                 WHERE status = 'queued'
-                 ORDER BY created_at ASC
-                 LIMIT 1",
-                [],
-                |row| {
-                    Ok(QueuedBeacon {
-                        id: row.get(0)?,
-                        raw_input: row.get(1)?,
-                        input_mode: row.get(2)?,
-                        context_source: row.get(3)?,
-                        context_text: row.get(4)?,
-                        image_path: row.get(5)?,
-                        user_hint: row.get(6)?,
-                    })
-                },
-            )
-            .optional()?;
+                 FROM beacons WHERE status = 'queued' ORDER BY created_at ASC, id ASC",
+            )?;
+            let mut rows = stmt.query([])?;
+            let mut next = None;
+            while let Some(row) = rows.next()? {
+                let id = row.get(0)?;
+                let user_hint: Option<String> = row.get(6)?;
+                if cooling.contains(&id) {
+                    continue;
+                }
+                next = Some(QueuedBeacon {
+                    id,
+                    raw_input: row.get(1)?,
+                    input_mode: row.get(2)?,
+                    context_source: row.get(3)?,
+                    context_text: row.get(4)?,
+                    image_path: row.get(5)?,
+                    user_hint,
+                });
+                break;
+            }
+            next
+        };
 
         if let Some(ref item) = next {
             conn.execute(
@@ -544,7 +557,8 @@ impl Database {
         let core_json = serde_json::to_string(&output.core_insights)?;
         let modules_json = serde_json::to_string(&output.modules)?;
         let tags_json = serde_json::to_string(&output.topic_tags)?;
-        let cleaned_hint = user_hint.map(str::trim).filter(|s| !s.is_empty());
+        // NULL 表示自动整理，空字符串表示手动触发但未补词。
+        let cleaned_hint = user_hint.map(str::trim);
 
         let tx = conn.transaction()?;
         let changed = tx.execute(
@@ -611,7 +625,7 @@ impl Database {
     pub fn retry_failed_beacons(&self) -> Result<usize, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         let changed = conn.execute(
-            "UPDATE beacons SET status = 'queued' WHERE status = 'failed'",
+            "UPDATE beacons SET status = 'queued', pending_hint = COALESCE(pending_hint, '') WHERE status = 'failed'",
             [],
         )?;
         Ok(changed)
@@ -620,7 +634,7 @@ impl Database {
     pub fn retry_single_beacon(&self, beacon_id: i64) -> Result<(), StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         let affected = conn.execute(
-            "UPDATE beacons SET status = 'queued', discard_reason = NULL WHERE id = ?1",
+            "UPDATE beacons SET status = 'queued', pending_hint = COALESCE(pending_hint, ''), discard_reason = NULL WHERE id = ?1",
             params![beacon_id],
         )?;
         if affected == 0 {
@@ -957,12 +971,8 @@ impl Database {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         let now = Utc::now().timestamp_millis();
         let next_expires_at = now + BEACON_TTL_MS;
-        let cleaned = user_hint.trim();
-        let hint_value = if cleaned.is_empty() {
-            None
-        } else {
-            Some(cleaned)
-        };
+        // 手动整理没有补词时仍保留空字符串，以区别自动任务。
+        let hint_value = user_hint.trim();
         let affected = conn.execute(
             "UPDATE beacons
              SET status = 'queued',
@@ -1600,6 +1610,356 @@ impl Database {
         Ok(())
     }
 
+    /// 统一按传入标识顺序读取记录（不改写已读/星标/沉降时间，供桌面端批量复制与后续只读 CLI 复用）。
+    pub fn get_records_by_ids_ordered(
+        &self,
+        beacon_ids: &[i64],
+    ) -> Result<(Vec<BeaconRecordItem>, Vec<i64>), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let mut seen = HashSet::with_capacity(beacon_ids.len());
+        let mut records = Vec::with_capacity(beacon_ids.len());
+        let mut missing = Vec::new();
+
+        let mut stmt = conn.prepare(
+            "SELECT
+                b.id, b.uuid, b.status, b.discard_reason, b.cluster_id, b.raw_input, b.user_note,
+                b.context_source, b.context_text, b.image_path, b.source_app, b.source_title,
+                b.source_anchor, b.created_at, COALESCE(b.touched_at, b.created_at),
+                b.analyzed_at, b.reviewed_at, b.exported_at, b.exported_path, b.trashed_at,
+                b.starred_at,
+                a.restored_question, a.hook_sentence, a.core_insights_json,
+                a.modules_json, COALESCE(b.custom_tags_json, a.topic_tags_json), a.model_used
+             FROM beacons b
+             LEFT JOIN beacon_analyses a ON a.id = (
+                SELECT a2.id FROM beacon_analyses a2
+                WHERE a2.beacon_id = b.id
+                ORDER BY a2.version DESC
+                LIMIT 1
+             )
+             WHERE b.id = ?1 AND b.status != 'trashed'",
+        )?;
+
+        for &beacon_id in beacon_ids {
+            if !seen.insert(beacon_id) {
+                continue;
+            }
+            match stmt
+                .query_row(params![beacon_id], map_record_row)
+                .optional()?
+            {
+                Some(item) => records.push(item),
+                None => missing.push(beacon_id),
+            }
+        }
+        Ok((records, missing))
+    }
+
+    /// 原子批量移动记录至抽屉分组或未分组（`None`）。
+    pub fn move_beacons_to_group(
+        &self,
+        beacon_ids: &[i64],
+        group_id: Option<i64>,
+    ) -> Result<usize, StorageError> {
+        if beacon_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let now = Utc::now().timestamp_millis();
+        let tx = conn.transaction()?;
+        if let Some(gid) = group_id {
+            let exists: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM drawer_groups WHERE id = ?1",
+                    params![gid],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if exists.is_none() {
+                return Err(StorageError::NotFound);
+            }
+        }
+
+        let mut seen = HashSet::with_capacity(beacon_ids.len());
+        let mut affected = 0usize;
+        for &beacon_id in beacon_ids {
+            if !seen.insert(beacon_id) {
+                continue;
+            }
+            let updated = if group_id.is_some() {
+                tx.execute(
+                    "UPDATE beacons
+                     SET cluster_id = ?1,
+                         group_locked = 1,
+                         reviewed_at = COALESCE(reviewed_at, ?2),
+                         status = CASE
+                             WHEN status IN ('ready', 'failed') THEN 'archived'
+                             ELSE status
+                         END
+                     WHERE id = ?3 AND status != 'trashed'",
+                    params![group_id, now, beacon_id],
+                )?
+            } else {
+                tx.execute(
+                    "UPDATE beacons
+                     SET cluster_id = NULL,
+                         group_locked = 1,
+                         reviewed_at = COALESCE(reviewed_at, ?1),
+                         status = CASE
+                             WHEN status IN ('ready', 'failed') THEN 'archived'
+                             ELSE status
+                         END
+                     WHERE id = ?2 AND status != 'trashed'",
+                    params![now, beacon_id],
+                )?
+            };
+            affected += updated;
+        }
+        if affected > 0 {
+            if let Some(gid) = group_id {
+                tx.execute(
+                    "UPDATE drawer_groups SET updated_at = ?1 WHERE id = ?2",
+                    params![now, gid],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(affected)
+    }
+
+    /// 原子批量移回前场「草稿」（续期 14 天并保留已读态不误亮灯）。
+    pub fn move_beacons_to_draft(&self, beacon_ids: &[i64]) -> Result<usize, StorageError> {
+        if beacon_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let now = Utc::now().timestamp_millis();
+        let next_expires_at = now + BEACON_TTL_MS;
+        let tx = conn.transaction()?;
+        let mut seen = HashSet::with_capacity(beacon_ids.len());
+        let mut affected = 0usize;
+        for &beacon_id in beacon_ids {
+            if !seen.insert(beacon_id) {
+                continue;
+            }
+            affected += tx.execute(
+                "UPDATE beacons
+                 SET status = CASE
+                        WHEN status IN ('queued', 'processing', 'failed') THEN status
+                        ELSE 'ready'
+                     END,
+                     cluster_id = NULL,
+                     group_locked = 0,
+                     discard_reason = NULL,
+                     reviewed_at = COALESCE(reviewed_at, ?1),
+                     trashed_at = NULL,
+                     pre_trash_status = NULL,
+                     touched_at = ?1,
+                     expires_at = ?2
+                 WHERE id = ?3 AND status != 'trashed'",
+                params![now, next_expires_at, beacon_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(affected)
+    }
+
+    /// 原子批量切换星标（不触碰未读态、沉降计时与分组归属）。
+    pub fn set_beacons_starred(
+        &self,
+        beacon_ids: &[i64],
+        starred: bool,
+    ) -> Result<usize, StorageError> {
+        if beacon_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let now = Utc::now().timestamp_millis();
+        let tx = conn.transaction()?;
+        let mut seen = HashSet::with_capacity(beacon_ids.len());
+        let mut affected = 0usize;
+        for &beacon_id in beacon_ids {
+            if !seen.insert(beacon_id) {
+                continue;
+            }
+            affected += if starred {
+                tx.execute(
+                    "UPDATE beacons
+                     SET starred_at = COALESCE(starred_at, ?1)
+                     WHERE id = ?2 AND status != 'trashed'",
+                    params![now, beacon_id],
+                )?
+            } else {
+                tx.execute(
+                    "UPDATE beacons
+                     SET starred_at = NULL
+                     WHERE id = ?1 AND status != 'trashed'",
+                    params![beacon_id],
+                )?
+            };
+        }
+        tx.commit()?;
+        Ok(affected)
+    }
+
+    /// 原子批量扔进废纸篓，返回实际移入的记录 ID 列表供 5 秒整批撤销。
+    pub fn trash_beacons(&self, beacon_ids: &[i64]) -> Result<Vec<i64>, StorageError> {
+        if beacon_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let now = Utc::now().timestamp_millis();
+        let tx = conn.transaction()?;
+        let mut seen = HashSet::with_capacity(beacon_ids.len());
+        let mut trashed_ids = Vec::with_capacity(beacon_ids.len());
+        for &beacon_id in beacon_ids {
+            if !seen.insert(beacon_id) {
+                continue;
+            }
+            let updated = tx.execute(
+                "UPDATE beacons
+                 SET pre_trash_status = CASE
+                        WHEN status = 'processing' THEN 'queued'
+                        ELSE status
+                     END,
+                     status = 'trashed',
+                     trashed_at = ?1
+                 WHERE id = ?2 AND status != 'trashed'",
+                params![now, beacon_id],
+            )?;
+            if updated > 0 {
+                trashed_ids.push(beacon_id);
+            }
+        }
+        tx.commit()?;
+        Ok(trashed_ids)
+    }
+
+    /// 原子整批撤销扔进废纸篓，返回 `(恢复条数, 是否需要唤醒推理队列)`。
+    pub fn undo_trash_beacons(&self, beacon_ids: &[i64]) -> Result<(usize, bool), StorageError> {
+        if beacon_ids.is_empty() {
+            return Ok((0, false));
+        }
+        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let now = Utc::now().timestamp_millis();
+        let next_expires_at = now + BEACON_TTL_MS;
+        let tx = conn.transaction()?;
+        let mut seen = HashSet::with_capacity(beacon_ids.len());
+        let mut restored = 0usize;
+        let mut should_notify = false;
+        for &beacon_id in beacon_ids {
+            if !seen.insert(beacon_id) {
+                continue;
+            }
+            let prev: Option<Option<String>> = tx
+                .query_row(
+                    "SELECT pre_trash_status FROM beacons WHERE id = ?1 AND status = 'trashed'",
+                    params![beacon_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(prev_status_opt) = prev else {
+                continue;
+            };
+            let target_status = prev_status_opt
+                .filter(|s| !s.trim().is_empty() && s != "trashed")
+                .unwrap_or_else(|| "ready".to_string());
+            let target_status = if target_status == "processing" {
+                "queued".to_string()
+            } else {
+                target_status
+            };
+            let updated = tx.execute(
+                "UPDATE beacons
+                 SET status = ?1,
+                     trashed_at = NULL,
+                     pre_trash_status = NULL,
+                     touched_at = CASE WHEN ?1 = 'ready' THEN ?2 ELSE touched_at END,
+                     expires_at = CASE WHEN ?1 = 'ready' THEN ?3 ELSE expires_at END
+                 WHERE id = ?4",
+                params![target_status, now, next_expires_at, beacon_id],
+            )?;
+            if updated > 0 {
+                restored += 1;
+                if target_status == "queued" {
+                    should_notify = true;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok((restored, should_notify))
+    }
+
+    /// 原子批量从废纸篓恢复到前场「草稿」。
+    pub fn restore_beacons_from_trash(&self, beacon_ids: &[i64]) -> Result<usize, StorageError> {
+        if beacon_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let now = Utc::now().timestamp_millis();
+        let next_expires_at = now + BEACON_TTL_MS;
+        let tx = conn.transaction()?;
+        let mut seen = HashSet::with_capacity(beacon_ids.len());
+        let mut restored = 0usize;
+        for &beacon_id in beacon_ids {
+            if !seen.insert(beacon_id) {
+                continue;
+            }
+            restored += tx.execute(
+                "UPDATE beacons
+                 SET status = 'ready',
+                     discard_reason = NULL,
+                     cluster_id = NULL,
+                     group_locked = 0,
+                     reviewed_at = COALESCE(reviewed_at, ?1),
+                     trashed_at = NULL,
+                     pre_trash_status = NULL,
+                     touched_at = ?1,
+                     expires_at = ?2
+                 WHERE id = ?3 AND status = 'trashed'",
+                params![now, next_expires_at, beacon_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(restored)
+    }
+
+    /// 原子批量永久删除废纸篓记录，返回 `(删除条数, 需清理的附件相对路径)`。
+    pub fn permanently_delete_beacons(
+        &self,
+        beacon_ids: &[i64],
+    ) -> Result<(usize, Vec<String>), StorageError> {
+        if beacon_ids.is_empty() {
+            return Ok((0, Vec::new()));
+        }
+        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let tx = conn.transaction()?;
+        let mut seen = HashSet::with_capacity(beacon_ids.len());
+        let mut removed = 0usize;
+        let mut images = Vec::new();
+        for &beacon_id in beacon_ids {
+            if !seen.insert(beacon_id) {
+                continue;
+            }
+            let image_path: Option<String> = tx
+                .query_row(
+                    "SELECT image_path FROM beacons WHERE id = ?1",
+                    params![beacon_id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            let deleted = tx.execute("DELETE FROM beacons WHERE id = ?1", params![beacon_id])?;
+            if deleted > 0 {
+                removed += deleted;
+                if let Some(rel) = image_path.filter(|s| !s.trim().is_empty()) {
+                    images.push(rel);
+                }
+            }
+        }
+        tx.commit()?;
+        Ok((removed, images))
+    }
+
     pub fn reorder_drawer_groups(&self, group_ids: &[Option<i64>]) -> Result<(), StorageError> {
         let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         let tx = conn.transaction()?;
@@ -1964,7 +2324,7 @@ impl Database {
             .unwrap_or_else(|| Utc::now().timestamp_millis() - 86_400_000);
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         let count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM beacon_analyses WHERE created_at >= ?1",
+            "SELECT COUNT(*) FROM beacon_analyses WHERE created_at >= ?1 AND user_hint IS NULL",
             params![today_start_ms],
             |r| r.get(0),
         )?;
@@ -2510,6 +2870,46 @@ mod tests {
         assert!(queued.restored_question.is_none());
         let claimed = db.claim_next_queued().expect("claim again").expect("item");
         assert_eq!(claimed.user_hint.as_deref(), Some("补充重算"));
+    }
+
+    #[test]
+    fn queue_skips_cooling_jobs_and_counts_only_automatic_results() {
+        let db = Database::open_in_memory(String::new()).unwrap();
+        let ctx = CaptureSessionContext::default();
+        let first = db.insert_beacon("冷却中", &ctx, "queued").unwrap();
+        let second = db.insert_beacon("可处理", &ctx, "queued").unwrap();
+        let analysis = AnalysisOutput {
+            restored_question: "问题".into(),
+            hook_sentence: "线索".into(),
+            core_insights: vec![],
+            modules: vec![],
+            topic_tags: vec![],
+        };
+        let cooling = HashSet::from([first]);
+        let job = db.claim_eligible_queued(&cooling).unwrap().unwrap();
+        assert_eq!(job.id, second);
+        assert!(job.user_hint.is_none());
+        db.mark_beacon_ready(second, &analysis, "test", 1, None)
+            .unwrap();
+        assert_eq!(db.count_analyses_today().unwrap(), 1);
+        assert!(db.claim_eligible_queued(&cooling).unwrap().is_none());
+        assert_eq!(db.claim_next_queued().unwrap().unwrap().id, first);
+        db.mark_beacon_ready_without_analysis(first).unwrap();
+        db.queue_reanalyze_with_hint(first, "").unwrap();
+        let manual = db.claim_next_queued().unwrap().unwrap();
+        assert_eq!(manual.user_hint.as_deref(), Some(""));
+        db.mark_beacon_ready(first, &analysis, "test", 1, manual.user_hint.as_deref())
+            .unwrap();
+        assert_eq!(db.count_analyses_today().unwrap(), 1);
+        db.retry_single_beacon(second).unwrap();
+        assert_eq!(
+            db.claim_next_queued()
+                .unwrap()
+                .unwrap()
+                .user_hint
+                .as_deref(),
+            Some("")
+        );
     }
 
     #[test]
@@ -3338,5 +3738,77 @@ mod tests {
             db.set_beacon_starred(999_999, true),
             Err(StorageError::NotFound)
         ));
+    }
+
+    #[test]
+    fn batch_operations_preserve_order_atomicity_and_undo() {
+        let db = Database::open_in_memory(String::new()).expect("db");
+        let id1 = db
+            .insert_beacon("第一条记录", &CaptureSessionContext::default(), "ready")
+            .expect("id1");
+        let id2 = db
+            .insert_beacon("第二条记录", &CaptureSessionContext::default(), "ready")
+            .expect("id2");
+        let id3 = db
+            .insert_beacon("第三条记录", &CaptureSessionContext::default(), "ready")
+            .expect("id3");
+
+        // 1. 按序读取（支持去重与缺失 ID 诚实回报，且不改变未读态）
+        let (ordered, missing) = db
+            .get_records_by_ids_ordered(&[id3, id1, id3, 999_999])
+            .expect("ordered read");
+        assert_eq!(
+            ordered.iter().map(|r| r.id).collect::<Vec<_>>(),
+            vec![id3, id1]
+        );
+        assert_eq!(missing, vec![999_999]);
+        assert_eq!(db.get_record_by_id(id3).expect("r3").reviewed_at, None);
+
+        // 2. 批量标星不改写未读态
+        assert_eq!(db.set_beacons_starred(&[id1, id2], true).expect("star"), 2);
+        assert!(db.get_record_by_id(id1).expect("r1").starred_at.is_some());
+        assert_eq!(db.get_record_by_id(id1).expect("r1").reviewed_at, None);
+        assert_eq!(
+            db.set_beacons_starred(&[id1, id2], false).expect("unstar"),
+            2
+        );
+        assert!(db.get_record_by_id(id1).expect("r1").starred_at.is_none());
+
+        // 3. 批量移入分组与移回草稿
+        let group = db
+            .create_drawer_group("批量测试组", Some("slate"), &[])
+            .expect("group");
+        assert_eq!(
+            db.move_beacons_to_group(&[id1, id2], Some(group.id))
+                .expect("move to group"),
+            2
+        );
+        assert_eq!(
+            db.get_record_by_id(id1).expect("r1").drawer_group_id,
+            Some(group.id)
+        );
+        assert_eq!(
+            db.move_beacons_to_draft(&[id1, id2])
+                .expect("back to draft"),
+            2
+        );
+        assert_eq!(db.get_record_by_id(id1).expect("r1").drawer_group_id, None);
+        assert_eq!(db.get_record_by_id(id1).expect("r1").status, "ready");
+
+        // 4. 批量扔进废纸篓 + 整批撤销
+        let trashed = db.trash_beacons(&[id1, id3]).expect("trash");
+        assert_eq!(trashed, vec![id1, id3]);
+        assert_eq!(db.list_trashed_records().expect("trashed").len(), 2);
+        let (undone, _) = db.undo_trash_beacons(&trashed).expect("undo");
+        assert_eq!(undone, 2);
+        assert!(db.list_trashed_records().expect("after undo").is_empty());
+
+        // 5. 废纸篓批量恢复与批量永久删除
+        let trashed2 = db.trash_beacons(&[id1, id2, id3]).expect("trash all");
+        assert_eq!(trashed2.len(), 3);
+        assert_eq!(db.restore_beacons_from_trash(&[id1]).expect("restore 1"), 1);
+        let (purged, _) = db.permanently_delete_beacons(&[id2, id3]).expect("purge 2");
+        assert_eq!(purged, 2);
+        assert_eq!(db.list_all_records().expect("remaining").len(), 1);
     }
 }

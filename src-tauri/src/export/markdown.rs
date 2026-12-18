@@ -12,6 +12,10 @@ pub enum ExportError {
     Io(#[from] std::io::Error),
     #[error("Export directory is empty")]
     EmptyDirectory,
+    #[error("无法读取或写入现场截图，未导出笔记。请检查原图和目标目录权限。")]
+    Attachment,
+    #[error("周报中已有这条记录且内容不同。为保护已有笔记，请改用单文件导出。")]
+    WeeklyConflict,
 }
 
 pub trait NoteExporter {
@@ -35,21 +39,36 @@ impl MarkdownExporter {
         }
     }
 
-    fn copy_card_image(&self, card: &ReviewCardItem, export_dir: &Path) -> Option<String> {
-        let rel = card.image_path.as_deref()?.trim();
-        let data_dir = self.data_dir.as_deref()?;
-        let bytes = attachments::read_attachment_bytes(data_dir, rel).ok()?;
+    fn copy_card_image(
+        &self,
+        card: &ReviewCardItem,
+        export_dir: &Path,
+    ) -> Result<Option<String>, ExportError> {
+        let Some(rel) = card
+            .image_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(None);
+        };
+        let data_dir = self.data_dir.as_deref().ok_or(ExportError::Attachment)?;
+        let bytes = attachments::read_attachment_bytes(data_dir, rel)
+            .map_err(|_| ExportError::Attachment)?;
         let assets_dir = export_dir.join("assets");
-        fs::create_dir_all(&assets_dir).ok()?;
+        fs::create_dir_all(&assets_dir).map_err(|_| ExportError::Attachment)?;
         let safe_uuid: String = card
             .uuid
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
             .collect();
-        let filename = format!("{safe_uuid}.jpg");
-        let target = assets_dir.join(&filename);
-        atomic_write(&target, &bytes).ok()?;
-        Some(format!("assets/{filename}"))
+        let path = write_unique(&assets_dir, &safe_uuid, "jpg", &bytes)
+            .map_err(|_| ExportError::Attachment)?;
+        let filename = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or(ExportError::Attachment)?;
+        Ok(Some(format!("assets/{filename}")))
     }
 }
 
@@ -69,16 +88,14 @@ impl NoteExporter for MarkdownExporter {
             .timestamp_millis_opt(card.created_at)
             .single()
             .unwrap_or_else(Local::now);
-        let exported_image = self.copy_card_image(card, export_dir);
+        let exported_image = self.copy_card_image(card, export_dir)?;
 
         match mode {
             ExportMode::SingleFile => {
                 let short_id: String = card.uuid.chars().take(8).collect();
-                let filename = format!("{}-{}.md", dt.format("%Y-%m-%d-%H%M"), short_id);
-                let target = export_dir.join(filename);
+                let stem = format!("{}-{}", dt.format("%Y-%m-%d-%H%M"), short_id);
                 let content = render_single_markdown(card, dt, exported_image.as_deref());
-                atomic_write(&target, content.as_bytes())?;
-                Ok(target)
+                write_unique(export_dir, &stem, "md", content.as_bytes())
             }
             ExportMode::WeeklyAppend => {
                 let filename = format!("MiboNote-{}.md", dt.format("%G-W%V"));
@@ -93,13 +110,59 @@ impl NoteExporter for MarkdownExporter {
                         dt.format("%G-W%V")
                     )
                 };
+                let marker = format!("<!-- mibo-note:{} -->\n", card.uuid);
+                let entry = format!("{marker}{section}");
+                let normalized = existing.replace("\r\n", "\n");
+                if normalized.contains(&marker) {
+                    return if normalized.contains(&entry.replace("\r\n", "\n")) {
+                        Ok(target)
+                    } else {
+                        Err(ExportError::WeeklyConflict)
+                    };
+                }
+                // 老版本的周报没有 UUID 标记，只有已导出至此处且内容一致时才复用。
+                if card.exported_path.as_deref().map(Path::new) == Some(target.as_path())
+                    && normalized.contains(&section.replace("\r\n", "\n"))
+                {
+                    return Ok(target);
+                }
                 if !existing.ends_with('\n') {
                     existing.push('\n');
                 }
-                existing.push_str(&section);
+                existing.push_str(&entry);
                 atomic_write(&target, existing.as_bytes())?;
                 Ok(target)
             }
+        }
+    }
+}
+
+/// 同内容直接复用，外部编辑或文件名碰撞时保留原件并另存副本。
+fn write_unique(dir: &Path, stem: &str, ext: &str, data: &[u8]) -> Result<PathBuf, ExportError> {
+    let mut index = 1;
+    loop {
+        let suffix = if index == 1 {
+            String::new()
+        } else {
+            format!("-{index}")
+        };
+        let target = dir.join(format!("{stem}{suffix}.{ext}"));
+        match File::create_new(&target) {
+            Ok(reservation) => {
+                drop(reservation);
+                if let Err(err) = atomic_write(&target, data) {
+                    let _ = fs::remove_file(&target);
+                    return Err(err);
+                }
+                return Ok(target);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                if fs::read(&target)? == data {
+                    return Ok(target);
+                }
+                index += 1;
+            }
+            Err(err) => return Err(err.into()),
         }
     }
 }
@@ -407,6 +470,33 @@ mod tests {
         assert!(content.contains("先记下来，晚点展开。"));
         assert!(!content.contains("## AI 辅助线索"));
         assert!(!render_weekly_section(&card, Local::now(), None).contains("AI 辅助线索"));
+        assert_eq!(
+            exporter
+                .export_card(&card, &dir, ExportMode::SingleFile)
+                .unwrap(),
+            path
+        );
+        fs::write(&path, "外部修改").unwrap();
+        let copy = exporter
+            .export_card(&card, &dir, ExportMode::SingleFile)
+            .unwrap();
+        assert_ne!(copy, path);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "外部修改");
+        let weekly = exporter
+            .export_card(&card, &dir, ExportMode::WeeklyAppend)
+            .unwrap();
+        let original = fs::read_to_string(&weekly).unwrap();
+        exporter
+            .export_card(&card, &dir, ExportMode::WeeklyAppend)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&weekly).unwrap(), original);
+        let edited = original.replace("先记下来", "已编辑");
+        fs::write(&weekly, &edited).unwrap();
+        assert!(matches!(
+            exporter.export_card(&card, &dir, ExportMode::WeeklyAppend),
+            Err(ExportError::WeeklyConflict)
+        ));
+        assert_eq!(fs::read_to_string(&weekly).unwrap(), edited);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -444,6 +534,14 @@ mod tests {
             model_used: String::new(),
         };
         let exporter = MarkdownExporter::with_data_dir(data_dir.clone());
+        fs::create_dir_all(&export_dir).unwrap();
+        fs::write(export_dir.join("assets"), "文件占位").unwrap();
+        assert!(matches!(
+            exporter.export_card(&card, &export_dir, ExportMode::SingleFile),
+            Err(ExportError::Attachment)
+        ));
+        assert_eq!(fs::read_dir(&export_dir).unwrap().count(), 1);
+        fs::remove_file(export_dir.join("assets")).unwrap();
         let path = exporter
             .export_card(&card, &export_dir, ExportMode::SingleFile)
             .expect("export");

@@ -118,6 +118,7 @@ export function CaptureWindow() {
   const [imageBusy, setImageBusy] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [escapeHint, setEscapeHint] = useState<string | null>(null);
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
   const [phase, setPhase] = useState<BubblePhase>("hidden");
@@ -161,6 +162,7 @@ export function CaptureWindow() {
   const idleTimerRef = useRef<number | null>(null);
   const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
   const lastCardHeightRef = useRef(DEFAULT_CARD_HEIGHT);
+  const submitErrorRef = useRef<HTMLDivElement>(null);
 
   hasImageRef.current = hasImage;
   showImagePreviewRef.current = showImagePreview;
@@ -268,7 +270,8 @@ export function CaptureWindow() {
           ? IMAGE_PREVIEW_EXTRA_H
           : 0;
     const extraSpace = Math.max(reservedSelectionHeightRef.current, extraImageH);
-    const nextCardH = Math.max(DEFAULT_CARD_HEIGHT, nextInputH + 78) + extraSpace;
+    const errorSpace = submitErrorRef.current ? submitErrorRef.current.offsetHeight + 6 : 0;
+    const nextCardH = Math.max(DEFAULT_CARD_HEIGHT, nextInputH + 78) + extraSpace + errorSpace;
     if (Math.abs(nextCardH - lastCardHeightRef.current) > 2) {
       lastCardHeightRef.current = nextCardH;
       void ipc.resizeCaptureWindow(nextCardH);
@@ -307,7 +310,7 @@ export function CaptureWindow() {
       return;
     }
     syncWindowHeight();
-  }, [phase, hasImage, showImagePreview, croppingImage, syncWindowHeight]);
+  }, [phase, hasImage, showImagePreview, croppingImage, submitError, syncWindowHeight]);
 
   const collapseAndHide = useCallback(
     (flashEdge: boolean, restoreFocus = true, preserveDraft = false) => {
@@ -417,6 +420,7 @@ export function CaptureWindow() {
         }
 
         setEscapeHint(null);
+        setSubmitError(null);
         setSubmitting(false);
         setDragging(false);
         setDockedToEdge(true);
@@ -569,7 +573,8 @@ export function CaptureWindow() {
       croppingImage ||
       isVoiceActive ||
       submitting ||
-      escapeHint !== null
+      escapeHint !== null ||
+      submitError !== null
     ) {
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current);
@@ -624,7 +629,7 @@ export function CaptureWindow() {
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("wheel", resetIdleTimer);
     };
-  }, [collapseAndHide, croppingImage, dragging, escapeHint, isVoiceActive, phase, submitting]);
+  }, [collapseAndHide, croppingImage, dragging, escapeHint, isVoiceActive, phase, submitting, submitError]);
 
   const handleToggleVoice = useCallback(async () => {
     if (!voiceConfigured || submitting || phaseRef.current !== "open") return;
@@ -879,7 +884,7 @@ export function CaptureWindow() {
   };
 
   const handleSubmit = useCallback(async () => {
-    if (submitting || phaseRef.current !== "open") return;
+    if (submitting || imageBusy || escapeHint || phaseRef.current !== "open") return;
     const trimmed = textRef.current.trim();
     if (!trimmed && !selectionText && !hasImageRef.current) return;
     if (voiceActiveRef.current) {
@@ -897,13 +902,15 @@ export function CaptureWindow() {
       collapseAndHide(true, true, false);
     } catch {
       suppressBlurRef.current = false;
+      setSubmitError("保存失败，内容已保留，请检查磁盘空间或写入权限后按 Enter 重试");
+      focusInput();
     } finally {
       setSubmitting(false);
     }
-  }, [collapseAndHide, selectionText, submitting, updateText]);
+  }, [collapseAndHide, selectionText, submitting, updateText, imageBusy, escapeHint, focusInput]);
 
   const handleEscapeHatch = useCallback(async () => {
-    if (submitting || phaseRef.current !== "open") return;
+    if (submitting || imageBusy || escapeHint || phaseRef.current !== "open") return;
     const trimmed = textRef.current.trim();
     if (!trimmed && !selectionText && !hasImageRef.current) return;
     if (voiceActiveRef.current) {
@@ -917,6 +924,7 @@ export function CaptureWindow() {
     const durationMs = Math.max(1, Math.round(performance.now() - openedAtRef.current));
     try {
       const res = await ipc.escapeToAi(trimmed, durationMs);
+      setSubmitError(null);
       draftRef.current = null;
       updateText("");
       if (res.usedUrlParam && !hadImage) {
@@ -924,7 +932,9 @@ export function CaptureWindow() {
       } else {
         setEscapeHint(
           hadImage
-            ? "已带文字转去外部 AI（截图已存至抽屉）"
+            ? res.usedUrlParam
+              ? "已带文字，截图需另加"
+              : "Ctrl+V 贴文字，截图需另加"
             : "已复制提问，按 Ctrl+V 粘贴",
         );
         escapeDelayTimerRef.current = window.setTimeout(() => {
@@ -932,12 +942,14 @@ export function CaptureWindow() {
           collapseAndHide(false, false, false);
         }, 1200);
       }
-    } catch {
+    } catch (error) {
       suppressBlurRef.current = false;
+      setSubmitError(typeof error === "string" ? error : "打开外部 AI 失败，请重试");
+      focusInput();
     } finally {
       setSubmitting(false);
     }
-  }, [collapseAndHide, selectionText, submitting, updateText]);
+  }, [collapseAndHide, selectionText, submitting, updateText, imageBusy, escapeHint, focusInput]);
 
   const handleOpenMainPanel = () => {
     if (submitting || phase !== "open") return;
@@ -956,7 +968,7 @@ export function CaptureWindow() {
     if (phase !== "open") return;
 
     const onWindowKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
+      if (e.isComposing || e.keyCode === 229 || submitting) return;
 
       if (e.key === "Escape") {
         e.preventDefault();
@@ -1425,7 +1437,7 @@ export function CaptureWindow() {
         <div className="absolute top-2.5 right-3 z-10 flex items-center gap-1">
           <button
             type="button"
-            disabled={!canEscape || submitting}
+            disabled={!canEscape || submitting || imageBusy || Boolean(escapeHint)}
             title="Shift+Enter：直接问 AI（单向抛射至外部 AI）"
             aria-label="直接问 AI"
             onMouseDown={(e) => e.preventDefault()}
@@ -1719,6 +1731,12 @@ export function CaptureWindow() {
             </div>
           )}
 
+          {submitError && (
+            <div ref={submitErrorRef} role="alert" className="mt-1.5 text-[11.5px]" style={{ color: "var(--accent-challenge)" }}>
+              {submitError}
+            </div>
+          )}
+
           {imageError && (
             <div className="mt-1.5 text-[11.5px]" style={{ color: "var(--accent-challenge)" }}>
               {imageError}
@@ -1828,7 +1846,7 @@ export function CaptureWindow() {
 
                 <button
                   type="button"
-                  disabled={!canSubmit || submitting}
+                  disabled={!canSubmit || submitting || imageBusy}
                   title={
                     !hasInput && (hasSelection || hasImage)
                       ? "Enter：直接留存已捕获现场，稍后由后台提炼切入点"

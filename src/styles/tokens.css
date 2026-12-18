@@ -26,6 +26,7 @@
   --drawer-meta: #928a83;
   --accent-beacon: #d97706;
   --accent-beacon-bg: rgba(217, 119, 6, 0.11);
+  --accent-beacon-soft: rgba(217, 119, 6, 0.055);
   --accent-beacon-glow: rgba(217, 119, 6, 0.24);
   --accent-challenge: #c2410c;
   --accent-save: #2f6f5e;
@@ -246,6 +247,7 @@
   --drawer-meta: #898992;
   --accent-beacon: #f59e0b;
   --accent-beacon-bg: rgba(245, 158, 11, 0.15);
+  --accent-beacon-soft: rgba(245, 158, 11, 0.08);
   --accent-beacon-glow: rgba(245, 158, 11, 0.28);
   --accent-challenge: #ea580c;
   --accent-save: #34d399;

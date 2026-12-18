@@ -13,7 +13,7 @@ export type DrawerBucket = "draft" | "unfiled" | number;
 type SortableBucket = Exclude<DrawerBucket, "draft">;
 
 export type DrawerDragPayload =
-  | { kind: "card"; beaconId: number; sourceBucket: DrawerBucket }
+  | { kind: "card"; beaconIds: number[]; sourceBucket: DrawerBucket | "mixed" }
   | { kind: "drawer-bucket"; bucket: SortableBucket };
 
 export type DrawerDropTarget =
@@ -52,6 +52,9 @@ interface DrawerGroupRailProps {
   searchDraftHitCount: number;
   searchUnfiledHitCount: number;
   searchHitCountByGroup: Map<number, number>;
+  selectedDraftCount: number;
+  selectedUnfiledCount: number;
+  selectedCountByGroup: Map<number, number>;
   trashedCount: number;
   editingGroupId: number | null;
   settlingBucket: DrawerBucket | null;
@@ -65,10 +68,10 @@ interface DrawerGroupRailProps {
   onStartEditGroup: (groupId: number | null) => void;
   onRenameGroup: (groupId: number, name: string) => Promise<void>;
   onDeleteGroup: (groupId: number) => Promise<void>;
-  onDropCardToDraft: (beaconId: number) => Promise<void>;
-  onDropCardToUnfiled: (beaconId: number) => Promise<void>;
-  onDropCardToGroup: (beaconId: number, groupId: number) => Promise<void>;
-  onDropCardToTrash: (beaconId: number) => Promise<void>;
+  onDropCardsToDraft: (beaconIds: number[]) => Promise<void>;
+  onDropCardsToUnfiled: (beaconIds: number[]) => Promise<void>;
+  onDropCardsToGroup: (beaconIds: number[], groupId: number) => Promise<void>;
+  onDropCardsToTrash: (beaconIds: number[]) => Promise<void>;
   onReorderBuckets: (
     sourceBucket: SortableBucket,
     targetBucket: SortableBucket,
@@ -165,6 +168,9 @@ export function DrawerGroupRail({
   searchDraftHitCount,
   searchUnfiledHitCount,
   searchHitCountByGroup,
+  selectedDraftCount,
+  selectedUnfiledCount,
+  selectedCountByGroup,
   trashedCount,
   editingGroupId,
   settlingBucket,
@@ -178,10 +184,10 @@ export function DrawerGroupRail({
   onStartEditGroup,
   onRenameGroup,
   onDeleteGroup,
-  onDropCardToDraft,
-  onDropCardToUnfiled,
-  onDropCardToGroup,
-  onDropCardToTrash,
+  onDropCardsToDraft,
+  onDropCardsToUnfiled,
+  onDropCardsToGroup,
+  onDropCardsToTrash,
   onReorderBuckets,
   onDragDrawerBucketStart,
   onDragEnd,
@@ -201,6 +207,7 @@ export function DrawerGroupRail({
   };
 
   const isDraggingCard = dragPayload?.kind === "card";
+  const draggingCardCount = dragPayload?.kind === "card" ? dragPayload.beaconIds.length : 0;
   const isDraggingDrawerBucket = dragPayload?.kind === "drawer-bucket";
   const hasSpecificSelection =
     inTrash || (searchMode ? searchFocusBucket !== null : activeBucket !== "draft");
@@ -450,13 +457,26 @@ export function DrawerGroupRail({
                   }
                 >
                   {isDraftDrop
-                    ? "+1"
+                    ? `+${draggingCardCount}`
                     : searchMode
                       ? searchDraftHitCount > 0
                         ? `${searchDraftHitCount} 条`
                         : "0"
                       : draftRecords.length}
                 </span>
+                {selectedDraftCount > 0 && !inTrash && !isDraftDrop && (
+                  <span
+                    data-rail-selected-count="draft"
+                    className="qb-mono inline-flex shrink-0 items-center rounded-full px-1.5 py-[0.5px] text-[10px] font-medium"
+                    style={{
+                      backgroundColor: "var(--bg-subtle)",
+                      color: "var(--text-secondary)",
+                      border: "1px solid var(--border-input)",
+                    }}
+                  >
+                    已选 {selectedDraftCount}
+                  </span>
+                )}
               </div>
 
               {unreadDraftCount > 0 && !searchMode && !isDraftDrop && (
@@ -478,6 +498,7 @@ export function DrawerGroupRail({
               data-selected={isDraftSelected ? "true" : undefined}
               onClick={onSelectDraft}
               onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   onSelectDraft();
@@ -502,10 +523,10 @@ export function DrawerGroupRail({
               onDrop={(e) => {
                 if (!canDropToDraft) return;
                 e.preventDefault();
-                const beaconId = dragPayload.beaconId;
+                const beaconIds = dragPayload.beaconIds;
                 onSetDropTarget(null);
                 onDragEnd();
-                void onDropCardToDraft(beaconId);
+                void onDropCardsToDraft(beaconIds);
               }}
               className={draftStackClasses}
             >
@@ -616,10 +637,10 @@ export function DrawerGroupRail({
                 onDrop={(e) => {
                   if (!isDraggingCard) return;
                   e.preventDefault();
-                  const beaconId = dragPayload.beaconId;
+                  const beaconIds = dragPayload.beaconIds;
                   onSetDropTarget(null);
                   onDragEnd();
-                  void onCreateGroup([beaconId]);
+                  void onCreateGroup(beaconIds);
                 }}
                 className={
                   isNewGroupDrop
@@ -724,8 +745,9 @@ export function DrawerGroupRail({
                       onDrop={(e) => {
                         if (!canDropToUnfiled) return;
                         e.preventDefault();
+                        const beaconIds = dragPayload.beaconIds;
                         onDragEnd();
-                        void onDropCardToUnfiled(dragPayload.beaconId);
+                        void onDropCardsToUnfiled(beaconIds);
                       }}
                       className="qb-drawer-bucket-slot"
                     >
@@ -742,6 +764,7 @@ export function DrawerGroupRail({
                         title={canReorderDrawer ? "未分组（支持拖拽调整顺序）" : "未分组"}
                         onClick={onSelectUnfiled}
                         onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return;
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
                             onSelectUnfiled();
@@ -780,6 +803,19 @@ export function DrawerGroupRail({
                               >
                                 未分组
                               </span>
+                              {selectedUnfiledCount > 0 && !inTrash && !isUnfiledDrop && (
+                                <span
+                                  data-rail-selected-count="unfiled"
+                                  className="qb-mono inline-flex shrink-0 items-center rounded-full px-1.5 py-[0.5px] text-[10px] font-medium"
+                                  style={{
+                                    backgroundColor: "var(--bg-subtle)",
+                                    color: "var(--text-secondary)",
+                                    border: "1px solid var(--border-input)",
+                                  }}
+                                >
+                                  已选 {selectedUnfiledCount}
+                                </span>
+                              )}
                             </div>
 
                             <span
@@ -812,7 +848,7 @@ export function DrawerGroupRail({
                               }
                             >
                               {isUnfiledDrop
-                                ? "+1"
+                                ? `+${draggingCardCount}`
                                 : searchMode
                                   ? searchUnfiledHitCount > 0
                                     ? `${searchUnfiledHitCount} 条`
@@ -905,8 +941,9 @@ export function DrawerGroupRail({
                     onDrop={(e) => {
                       if (!canDropCardHere) return;
                       e.preventDefault();
+                      const beaconIds = dragPayload.beaconIds;
                       onDragEnd();
-                      void onDropCardToGroup(dragPayload.beaconId, group.id);
+                      void onDropCardsToGroup(beaconIds, group.id);
                     }}
                     className="qb-drawer-bucket-slot"
                   >
@@ -925,7 +962,7 @@ export function DrawerGroupRail({
                         onSelectGroup(group.id);
                       }}
                       onKeyDown={(e) => {
-                        if (isEditing || isConfirmDelete) return;
+                        if (e.target !== e.currentTarget || isEditing || isConfirmDelete) return;
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
                           onSelectGroup(group.id);
@@ -984,6 +1021,22 @@ export function DrawerGroupRail({
                                 {group.name}
                               </span>
                             )}
+                            {!isEditing &&
+                              !inTrash &&
+                              !isDropTarget &&
+                              (selectedCountByGroup.get(group.id) ?? 0) > 0 && (
+                                <span
+                                  data-rail-selected-count={String(group.id)}
+                                  className="qb-mono inline-flex shrink-0 items-center rounded-full px-1.5 py-[0.5px] text-[10px] font-medium"
+                                  style={{
+                                    backgroundColor: "var(--bg-subtle)",
+                                    color: "var(--text-secondary)",
+                                    border: "1px solid var(--border-input)",
+                                  }}
+                                >
+                                  已选 {selectedCountByGroup.get(group.id)}
+                                </span>
+                              )}
                           </div>
 
                           {!isEditing && (isConfirmDelete ? (
@@ -1076,7 +1129,7 @@ export function DrawerGroupRail({
                                 }
                               >
                                 {isDropTarget
-                                  ? "+1"
+                                  ? `+${draggingCardCount}`
                                   : searchMode
                                     ? hitCount > 0
                                       ? `${hitCount} 条`
@@ -1127,10 +1180,10 @@ export function DrawerGroupRail({
                 onDrop={(e) => {
                   if (!isDraggingCard) return;
                   e.preventDefault();
-                  const beaconId = dragPayload.beaconId;
+                  const beaconIds = dragPayload.beaconIds;
                   onSetDropTarget(null);
                   onDragEnd();
-                  void onCreateGroup([beaconId]);
+                  void onCreateGroup(beaconIds);
                 }}
                 className="qb-transition mr-[6px] rounded-[9px] px-4 py-6 text-center text-[12px] leading-[1.7]"
                 style={{
@@ -1176,10 +1229,10 @@ export function DrawerGroupRail({
         onDrop={(e) => {
           if (!isDraggingCard) return;
           e.preventDefault();
-          const beaconId = dragPayload.beaconId;
+          const beaconIds = dragPayload.beaconIds;
           onSetDropTarget(null);
           onDragEnd();
-          void onDropCardToTrash(beaconId);
+          void onDropCardsToTrash(beaconIds);
         }}
         className={trashFooterClasses}
       >
@@ -1206,7 +1259,7 @@ export function DrawerGroupRail({
             className="qb-mono inline-flex min-w-[20px] shrink-0 items-center justify-center rounded-full px-1.5 py-[1px] text-[10.5px] font-semibold"
             style={{ backgroundColor: "var(--accent-challenge)", color: "#ffffff" }}
           >
-            +1
+            +{draggingCardCount}
           </span>
         ) : trashedCount > 0 ? (
           <span

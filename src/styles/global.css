@@ -1974,8 +1974,7 @@ body,
   background-color: var(--drawer-whisper-spine);
   transition: background-color 180ms var(--ease-snappy);
 }
-.qb-drawer-card:hover .qb-drawer-whisper-spine,
-.qb-drawer-card:focus-within .qb-drawer-whisper-spine {
+.qb-drawer-card:is(:hover, :focus-visible, :has(:focus-visible)) .qb-drawer-whisper-spine {
   background-color: var(--drawer-whisper-spine-hover);
 }
 
@@ -1991,8 +1990,7 @@ body,
     opacity 180ms var(--ease-snappy),
     filter 180ms var(--ease-snappy);
 }
-.qb-drawer-card:hover .qb-drawer-quiet-thumb,
-.qb-drawer-card:focus-within .qb-drawer-quiet-thumb {
+.qb-drawer-card:is(:hover, :focus-visible, :has(:focus-visible)) .qb-drawer-quiet-thumb {
   opacity: 1;
   filter: saturate(1);
 }
@@ -2001,8 +1999,7 @@ body,
 .qb-drawer-foot-idle {
   transition: opacity 130ms var(--ease-snappy);
 }
-.qb-drawer-card:hover .qb-drawer-foot-idle,
-.qb-drawer-card:focus-within .qb-drawer-foot-idle,
+.qb-drawer-card:is(:hover, :focus-visible, :has(:focus-visible)) .qb-drawer-foot-idle,
 .qb-drawer-card[data-copied="true"] .qb-drawer-foot-idle {
   opacity: 0;
   pointer-events: none;
@@ -2041,29 +2038,31 @@ body,
   background-color: var(--accent-beacon-bg);
   color: var(--accent-beacon);
 }
-.qb-drawer-card:hover .qb-drawer-card-copy,
-.qb-drawer-card:focus-within .qb-drawer-card-copy,
+.qb-drawer-card:is(:hover, :focus-visible, :has(:focus-visible)) .qb-drawer-card-copy,
 .qb-drawer-card-copy[data-copied="true"],
-.qb-drawer-card:hover .qb-drawer-card-star,
-.qb-drawer-card:focus-within .qb-drawer-card-star {
+.qb-drawer-card:is(:hover, :focus-visible, :has(:focus-visible)) .qb-drawer-card-star {
   opacity: 1;
   pointer-events: auto;
 }
 
-/* 视角标题行右侧：新版 1 无框微星筛选钮（静息透明无框，激活柔暖纸面高亮） */
-.qb-drawer-star-filter {
+/* 视角标题行右侧共用轻钮原语（星标筛选 & 多选入口：整数像素防 Windows 亚像素错格，严格等高、等字号、光学对齐） */
+.qb-drawer-star-filter,
+.qb-drawer-view-tool {
   display: inline-flex;
   align-items: center;
-  gap: 4.5px;
+  justify-content: center;
+  gap: 4px;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: 6px;
   border: 1px solid transparent;
   background-color: transparent;
   color: var(--text-muted);
-  font-size: 11.5px;
+  font-family: inherit;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background-color 150ms var(--ease-snappy),
@@ -2071,7 +2070,9 @@ body,
     color 150ms var(--ease-snappy);
 }
 .qb-drawer-star-filter:hover,
-.qb-drawer-star-filter:focus-visible {
+.qb-drawer-star-filter:focus-visible,
+.qb-drawer-view-tool:hover,
+.qb-drawer-view-tool:focus-visible {
   background-color: var(--bg-hover);
   color: var(--text-primary);
   outline: none;
@@ -2085,6 +2086,242 @@ body,
 .qb-drawer-star-filter[data-active="true"]:focus-visible {
   background-color: var(--status-ready-bg);
   color: var(--status-ready-fg);
+}
+.qb-drawer-view-tool[data-active="true"] {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+.qb-drawer-view-tool[data-active="true"]:hover,
+.qb-drawer-view-tool[data-active="true"]:focus-visible {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+.qb-drawer-star-filter svg,
+.qb-drawer-view-tool svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+/* =====================================================================
+ * 多选模式（方案 A：纸页轻拾 + 底部实体暖纸浮岛）
+ * ===================================================================== */
+[data-selecting="true"] .qb-drawer-card:not([data-selected="true"]),
+[data-selecting="true"] .qb-drawer-trash-card:not([data-selected="true"]) {
+  opacity: 0.88;
+}
+[data-selecting="true"] .qb-drawer-card:not([data-selected="true"]):hover,
+[data-selecting="true"] .qb-drawer-trash-card:not([data-selected="true"]):hover {
+  opacity: 1;
+}
+
+.qb-drawer-card[data-selected="true"],
+.qb-drawer-trash-card[data-selected="true"] {
+  border-style: solid;
+  border-color: var(--accent-beacon);
+  background-image: linear-gradient(var(--accent-beacon-soft), var(--accent-beacon-soft));
+  box-shadow:
+    var(--drawer-paper-edge),
+    0 0 0 1px var(--accent-beacon),
+    0 6px 16px -6px var(--accent-beacon-glow);
+  transform: translateY(-1px);
+}
+.qb-drawer-card[data-selected="true"]:hover:not([data-dragging="true"]),
+.qb-drawer-trash-card[data-selected="true"]:hover {
+  border-color: var(--accent-beacon);
+  box-shadow:
+    var(--drawer-paper-edge),
+    0 0 0 1px var(--accent-beacon),
+    0 8px 18px -6px var(--accent-beacon-glow);
+}
+
+/* 多选态下隐藏单卡底脚悬停复制与废纸篓单卡按钮，防误触 */
+[data-selecting="true"] .qb-drawer-card-copy,
+[data-selecting="true"] .qb-drawer-card-star:not([data-starred="true"]),
+[data-selecting="true"] .qb-drawer-trash-card-actions {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* 卡片右上角纸质勾选槽：与右下角星标共用 24×24 按钮热区与右对齐基线，视觉框 13px 统一 */
+.qb-card-check-btn {
+  position: absolute;
+  top: 12px;
+  right: 11px;
+  z-index: 4;
+  display: inline-flex;
+  height: 24px;
+  width: 24px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 0;
+  padding: 0;
+  background-color: transparent;
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.92);
+  pointer-events: none;
+  transition:
+    opacity 140ms var(--ease-snappy),
+    transform 140ms var(--ease-snappy),
+    background-color 130ms var(--ease-snappy);
+}
+.qb-card-check-box {
+  display: inline-flex;
+  height: 13px;
+  width: 13px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3.5px;
+  border: 1.25px solid var(--text-muted);
+  background-color: var(--bg-elevated);
+  color: transparent;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+[data-selecting="true"] .qb-card-check-btn,
+.qb-drawer-card[data-selected="true"] .qb-card-check-btn,
+.qb-drawer-trash-card[data-selected="true"] .qb-card-check-btn {
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+}
+.qb-card-check-btn:hover,
+.qb-card-check-btn:focus-visible {
+  outline: none;
+}
+.qb-card-check-btn:hover .qb-card-check-box,
+.qb-card-check-btn:focus-visible .qb-card-check-box {
+  border-color: var(--accent-beacon);
+}
+.qb-card-check-btn:focus-visible .qb-card-check-box {
+  box-shadow: 0 0 0 2px var(--accent-beacon-bg);
+}
+.qb-card-check-btn[data-checked="true"] .qb-card-check-box {
+  background-color: var(--accent-beacon);
+  border-color: var(--accent-beacon);
+  color: #ffffff;
+  box-shadow: 0 1px 4px -1px var(--accent-beacon-glow);
+}
+
+/* 底部实体纸夹托盘浮岛与子菜单 */
+.qb-batch-dock {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-float);
+  box-shadow:
+    var(--drawer-paper-edge),
+    0 14px 30px -10px rgba(28, 25, 23, 0.16),
+    0 3px 8px -2px rgba(28, 25, 23, 0.08);
+}
+[data-theme="dark"] .qb-batch-dock {
+  box-shadow:
+    var(--drawer-paper-edge),
+    0 16px 34px -10px rgba(0, 0, 0, 0.56),
+    0 4px 10px -2px rgba(0, 0, 0, 0.34);
+}
+.qb-batch-popover {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-float);
+  box-shadow: var(--shadow-float);
+}
+.qb-batch-mini-stack {
+  position: relative;
+  display: inline-block;
+  width: 22px;
+  height: 20px;
+  flex-shrink: 0;
+}
+.qb-batch-mini-card {
+  position: absolute;
+  width: 15px;
+  height: 17px;
+  border-radius: 3.5px;
+  border-width: 1px;
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
+  transition: transform 160ms var(--ease-snappy);
+}
+.qb-batch-split {
+  transition: background-color 140ms var(--ease-snappy);
+}
+.qb-batch-split:hover,
+.qb-batch-split[data-active="true"] {
+  background-color: var(--bg-hover);
+}
+.qb-batch-btn {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--ease-snappy),
+    border-color 140ms var(--ease-snappy),
+    color 140ms var(--ease-snappy);
+}
+.qb-batch-btn-icon {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+.qb-batch-btn:hover:not(:disabled),
+.qb-batch-btn:focus-visible:not(:disabled) {
+  background-color: var(--bg-subtle);
+  color: var(--text-primary);
+  outline: none;
+}
+.qb-batch-btn[data-active="true"] {
+  background-color: var(--bg-subtle);
+  color: var(--text-primary);
+}
+.qb-batch-btn[data-tone="danger"]:hover:not(:disabled),
+.qb-batch-btn[data-tone="danger"]:focus-visible:not(:disabled) {
+  background-color: var(--status-failed-bg);
+  color: var(--accent-challenge);
+}
+.qb-batch-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .qb-batch-dock {
+    animation: qbBatchDockIn 180ms var(--ease-snappy) both;
+  }
+  .qb-batch-popover {
+    animation: qbBatchPopIn 140ms var(--ease-snappy) both;
+  }
+}
+@keyframes qbBatchDockIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes qbBatchPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 /* 搜索命中暖墨底线高亮（A1）：无色块、贴字脚半透琥珀底线，批注灰字提亮为深墨 */

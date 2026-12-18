@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Search,
   Sparkles,
+  SquareCheckBig,
   Star,
   Trash2,
   X,
@@ -28,10 +29,12 @@ import {
 } from "react";
 import { ipc } from "../../shared/ipc";
 import type {
+  BatchCopyMode,
   BeaconRecordItem,
   DrawerGroupItem,
   DrawerGroupPalette,
 } from "../../shared/types";
+import { BatchSelectionDock } from "./BatchSelectionDock";
 import { DetailActionBar } from "./DetailActionBar";
 import { DrawerDetailModal } from "./DrawerDetailModal";
 import {
@@ -98,6 +101,17 @@ interface RecordsTabViewProps {
   onDeleteDrawerGroup: (groupId: number, groupName: string) => Promise<void>;
   onMoveBeaconToGroup: (beaconId: number, groupId: number | null) => Promise<void>;
   onMoveBeaconToDraft: (beaconId: number) => Promise<void>;
+  onBatchMoveBeaconsToGroup: (
+    beaconIds: number[],
+    groupId: number | null,
+    label: string,
+  ) => Promise<void>;
+  onBatchMoveBeaconsToDraft: (beaconIds: number[]) => Promise<void>;
+  onBatchSetBeaconsStarred: (beaconIds: number[], starred: boolean) => Promise<void>;
+  onBatchTrashBeacons: (beaconIds: number[]) => Promise<void>;
+  onBatchRestoreFromTrash: (beaconIds: number[]) => Promise<void>;
+  onBatchPermanentlyDelete: (beaconIds: number[]) => Promise<void>;
+  onBatchCopyBeacons: (beaconIds: number[], mode: BatchCopyMode) => Promise<void>;
   onReorderDrawerGroups: (bucketOrder: (number | null)[]) => Promise<void>;
   onStartBlankDraft: () => void;
   onCancelBlankDraft: () => void;
@@ -684,6 +698,13 @@ export function RecordsTabView({
   onDeleteDrawerGroup,
   onMoveBeaconToGroup,
   onMoveBeaconToDraft,
+  onBatchMoveBeaconsToGroup,
+  onBatchMoveBeaconsToDraft,
+  onBatchSetBeaconsStarred,
+  onBatchTrashBeacons,
+  onBatchRestoreFromTrash,
+  onBatchPermanentlyDelete,
+  onBatchCopyBeacons,
   onReorderDrawerGroups,
   onStartBlankDraft,
   onCancelBlankDraft,
@@ -717,6 +738,10 @@ export function RecordsTabView({
   const [dragPayload, setDragPayload] = useState<DrawerDragPayload | null>(null);
   const [dropTarget, setDropTarget] = useState<DrawerDropTarget | null>(null);
   const [stackDropCardId, setStackDropCardId] = useState<number | null>(null);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [lastSelectedAnchorId, setLastSelectedAnchorId] = useState<number | null>(null);
+  const [batchBusy, setBatchBusy] = useState(false);
   const [isTwoColumn, setIsTwoColumn] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia("(min-width: 821px)").matches : true,
   );
@@ -777,14 +802,38 @@ export function RecordsTabView({
     };
   }, []);
 
-  // 通知父窗口浮笺是否打开，控制 Esc / N 快捷键优先级
+  const isSelecting = selectionMode || selectedIds.length > 0;
+
+  const clearSelection = useCallback(() => {
+    setSelectionMode(false);
+    setSelectedIds([]);
+    setLastSelectedAnchorId(null);
+  }, []);
+
+  // 进出废纸篓时重置多选，避免活跃区 ID 与废纸篓 ID 混选
+  useEffect(() => {
+    clearSelection();
+  }, [clearSelection, inTrash]);
+
+  // 底层记录变更（删除/移走/外部刷新）时自动剔除已不存在的 ID
+  useEffect(() => {
+    if (selectedIds.length === 0) return;
+    const validIds = new Set((inTrash ? trashedRecords : drawerRecords).map((r) => r.id));
+    setSelectedIds((prev) => {
+      const next = prev.filter((id) => validIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [drawerRecords, inTrash, selectedIds.length, trashedRecords]);
+
+  // 通知父窗口浮笺/多选是否激活，控制 Esc / N 快捷键优先级
   useEffect(() => {
     onDetailOpenChange?.(
       detailRecordId !== null ||
         trashDetailId !== null ||
         editingGroupId !== null ||
         composingDraft ||
-        tagSuggestOpen,
+        tagSuggestOpen ||
+        isSelecting,
     );
     return () => {
       onDetailOpenChange?.(false);
@@ -793,7 +842,48 @@ export function RecordsTabView({
     composingDraft,
     detailRecordId,
     editingGroupId,
+    isSelecting,
     onDetailOpenChange,
+    tagSuggestOpen,
+    trashDetailId,
+  ]);
+
+  // Esc 优先退出多选（未打开浮笺与标签浮层且焦点不在输入框时）
+  useEffect(() => {
+    if (!isSelecting) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key !== "Escape") return;
+      if (
+        detailRecordId !== null ||
+        trashDetailId !== null ||
+        editingGroupId !== null ||
+        composingDraft ||
+        tagSuggestOpen
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        Boolean(target?.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      clearSelection();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    clearSelection,
+    composingDraft,
+    detailRecordId,
+    editingGroupId,
+    isSelecting,
     tagSuggestOpen,
     trashDetailId,
   ]);
@@ -840,6 +930,7 @@ export function RecordsTabView({
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        if (e.isComposing || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
         const input = inTrash ? trashSearchInputRef.current : searchInputRef.current;
         input?.focus();
         input?.select();
@@ -1070,11 +1161,21 @@ export function RecordsTabView({
     }, 1500);
   };
 
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const finishSelection = useCallback((ids: number[]) => {
+    if (!ids.some((id) => selectedIdSet.has(id))) return;
+    const processed = new Set(ids);
+    setSelectedIds((prev) => prev.filter((id) => !processed.has(id)));
+    setLastSelectedAnchorId((id) => id !== null && processed.has(id) ? null : id);
+    setSelectionMode(false);
+  }, [selectedIdSet]);
+
   const handleCreateGroupAction = useCallback(
     async (beaconIds: number[] = []) => {
       const palette = getNextDrawerPalette(drawerGroups);
       const created = await onCreateDrawerGroup("新建分组", palette, beaconIds);
       if (!created) return;
+      finishSelection(beaconIds);
       if (beaconIds.length >= 2) dismissGroupHint();
       setInTrash(false);
       setConfirmEmptyTrash(false);
@@ -1085,23 +1186,57 @@ export function RecordsTabView({
       setEditingGroupId(created.id);
       triggerGroupSettle(created.id);
     },
-    [dismissGroupHint, drawerGroups, hasActiveFilter, onCreateDrawerGroup, triggerGroupSettle],
+    [dismissGroupHint, drawerGroups, finishSelection, hasActiveFilter, onCreateDrawerGroup, triggerGroupSettle],
   );
 
   const handleMoveToGroupWithSettle = useCallback(
-    async (beaconId: number, groupId: number | null) => {
-      await onMoveBeaconToGroup(beaconId, groupId);
+    async (beaconIds: number[], groupId: number | null) => {
+      if (beaconIds.length === 0) return;
+      if (beaconIds.length === 1 && !selectedIdSet.has(beaconIds[0])) {
+        await onMoveBeaconToGroup(beaconIds[0], groupId);
+      } else {
+        const label =
+          groupId === null ? "未分组" : (groupMap.get(groupId)?.name ?? "未分组");
+        await onBatchMoveBeaconsToGroup(beaconIds, groupId, label);
+      }
+      finishSelection(beaconIds);
       triggerGroupSettle(groupId === null ? "unfiled" : groupId);
     },
-    [onMoveBeaconToGroup, triggerGroupSettle],
+    [
+      finishSelection,
+      selectedIdSet,
+      groupMap,
+      onBatchMoveBeaconsToGroup,
+      onMoveBeaconToGroup,
+      triggerGroupSettle,
+    ],
   );
 
   const handleMoveToDraftWithSettle = useCallback(
-    async (beaconId: number) => {
-      await onMoveBeaconToDraft(beaconId);
+    async (beaconIds: number[]) => {
+      if (beaconIds.length === 0) return;
+      if (beaconIds.length === 1 && !selectedIdSet.has(beaconIds[0])) {
+        await onMoveBeaconToDraft(beaconIds[0]);
+      } else {
+        await onBatchMoveBeaconsToDraft(beaconIds);
+      }
+      finishSelection(beaconIds);
       triggerGroupSettle("draft");
     },
-    [onMoveBeaconToDraft, triggerGroupSettle],
+    [finishSelection, selectedIdSet, onBatchMoveBeaconsToDraft, onMoveBeaconToDraft, triggerGroupSettle],
+  );
+
+  const handleDropCardsToTrash = useCallback(
+    async (beaconIds: number[]) => {
+      if (beaconIds.length === 0) return;
+      if (beaconIds.length === 1 && !selectedIdSet.has(beaconIds[0])) {
+        await onTrashRecord(beaconIds[0]);
+      } else {
+        await onBatchTrashBeacons(beaconIds);
+      }
+      finishSelection(beaconIds);
+    },
+    [finishSelection, selectedIdSet, onBatchTrashBeacons, onTrashRecord],
   );
 
   const orderedDrawerBuckets = useMemo<("unfiled" | number)[]>(() => {
@@ -1178,6 +1313,126 @@ export function RecordsTabView({
     return filterAndRankSearchRecords(trashedRecords, effectiveTrashQuery, []);
   }, [effectiveTrashQuery, trashedRecords]);
 
+  const selectedRecords = useMemo(() => {
+    if (selectedIds.length === 0) return [];
+    const pool = inTrash ? trashedRecords : drawerRecords;
+    const byId = new Map<number, BeaconRecordItem>();
+    for (const r of pool) byId.set(r.id, r);
+    const ordered: BeaconRecordItem[] = [];
+    for (const id of selectedIds) {
+      const rec = byId.get(id);
+      if (rec) ordered.push(rec);
+    }
+    return ordered;
+  }, [drawerRecords, inTrash, selectedIds, trashedRecords]);
+
+  const { selectedDraftCount, selectedUnfiledCount, selectedCountByGroup } = useMemo(() => {
+    const byGroup = new Map<number, number>();
+    let draftCount = 0;
+    let unfiledCount = 0;
+    if (!inTrash && selectedRecords.length > 0) {
+      for (const rec of selectedRecords) {
+        const bucket = resolveRecordBucket(rec);
+        if (typeof bucket === "number") {
+          byGroup.set(bucket, (byGroup.get(bucket) ?? 0) + 1);
+        } else if (bucket === "draft") {
+          draftCount += 1;
+        } else {
+          unfiledCount += 1;
+        }
+      }
+    }
+    return {
+      selectedDraftCount: draftCount,
+      selectedUnfiledCount: unfiledCount,
+      selectedCountByGroup: byGroup,
+    };
+  }, [inTrash, resolveRecordBucket, selectedRecords]);
+
+  const activeVisibleList = inTrash ? visibleTrashedRecords : visibleRecords;
+
+  const allVisibleSelected = useMemo(
+    () =>
+      activeVisibleList.length > 0 &&
+      activeVisibleList.every((rec) => selectedIdSet.has(rec.id)),
+    [activeVisibleList, selectedIdSet],
+  );
+
+  const otherBucketSelectedCount = useMemo(() => {
+    if (inTrash || selectedRecords.length === 0) return 0;
+    const bucket = hasActiveFilter
+      ? searchFocusBucket ?? resolveRecordBucket(selectedRecords[0])
+      : activeBucket;
+    return selectedRecords.filter((rec) => resolveRecordBucket(rec) !== bucket).length;
+  }, [activeBucket, hasActiveFilter, inTrash, resolveRecordBucket, searchFocusBucket, selectedRecords]);
+
+  const toggleSelectRecord = useCallback(
+    (id: number, shiftKey = false) => {
+      if (shiftKey && lastSelectedAnchorId !== null) {
+        const idxA = activeVisibleList.findIndex((r) => r.id === lastSelectedAnchorId);
+        const idxB = activeVisibleList.findIndex((r) => r.id === id);
+        if (idxA !== -1 && idxB !== -1) {
+          const [start, end] = idxA < idxB ? [idxA, idxB] : [idxB, idxA];
+          setSelectedIds((prev) => {
+            const set = new Set(prev);
+            const next = [...prev];
+            for (let i = start; i <= end; i += 1) {
+              const rid = activeVisibleList[i].id;
+              if (!set.has(rid)) {
+                set.add(rid);
+                next.push(rid);
+              }
+            }
+            return next;
+          });
+          setLastSelectedAnchorId(id);
+          return;
+        }
+      }
+
+      setSelectedIds((prev) => {
+        if (prev.includes(id)) {
+          return prev.filter((item) => item !== id);
+        }
+        return [...prev, id];
+      });
+      setLastSelectedAnchorId(id);
+    },
+    [activeVisibleList, lastSelectedAnchorId],
+  );
+
+  const toggleSelectAllVisible = useCallback(() => {
+    if (activeVisibleList.length === 0) return;
+    if (allVisibleSelected) {
+      const visibleSet = new Set(activeVisibleList.map((r) => r.id));
+      setSelectedIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      setSelectedIds((prev) => {
+        const set = new Set(prev);
+        const next = [...prev];
+        for (const rec of activeVisibleList) {
+          if (!set.has(rec.id)) {
+            set.add(rec.id);
+            next.push(rec.id);
+          }
+        }
+        return next;
+      });
+    }
+  }, [activeVisibleList, allVisibleSelected]);
+
+  const runBatchAction = useCallback(async (fn: () => Promise<void>) => {
+    if (batchBusy) return;
+    setBatchBusy(true);
+    try {
+      await fn();
+    } catch {
+      // ReviewWindow 已提示失败，保留已选清单以便重试。
+    } finally {
+      setBatchBusy(false);
+    }
+  }, [batchBusy]);
+
   const trashDetailRecord = useMemo(() => {
     if (trashDetailId === null) return null;
     return trashedRecords.find((r) => r.id === trashDetailId) ?? null;
@@ -1200,6 +1455,10 @@ export function RecordsTabView({
       setTrashDetailId(null);
     }
   }, [inTrash]);
+
+  useEffect(() => {
+    setConfirmEmptyTrash(false);
+  }, [isSelecting, trashQuery, trashedRecords.length]);
 
   const runTrashAction = async (id: number, fn: () => Promise<void>) => {
     if (trashBusyId !== null) return;
@@ -1300,12 +1559,16 @@ export function RecordsTabView({
       className="qb-drawer-dot-grid relative flex h-full overflow-hidden"
     >
       {/* 左主翼：活跃双列纸卡流 或 同台废纸篓双列褪色纸卡流 */}
-      <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         {inTrash ? (
           <div
             data-drawer-trash-view="true"
             className={`qb-scroll qb-drawer-main-scroll flex-1 overflow-y-auto px-6 pt-4 ${
-              visibleTrashedRecords.length === 0 ? "pb-0" : "pb-8"
+              visibleTrashedRecords.length === 0
+                ? "pb-0"
+                : selectedRecords.length > 0
+                  ? "pb-24"
+                  : "pb-8"
             }`}
           >
             <div className="flex min-h-full flex-col">
@@ -1343,7 +1606,7 @@ export function RecordsTabView({
                 )}
               </div>
 
-              {trashedRecords.length > 0 &&
+              {!isSelecting && trashedRecords.length > 0 &&
                 (confirmEmptyTrash ? (
                   <div
                     className="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-[9px] px-2.5"
@@ -1364,7 +1627,7 @@ export function RecordsTabView({
                       className="qb-transition cursor-pointer rounded-[6px] border-0 px-2 py-1 text-[11.5px] font-medium"
                       style={{ backgroundColor: "var(--accent-challenge)", color: "#ffffff" }}
                     >
-                      确认清空
+                      确认永久清空全部 {trashedRecords.length} 条
                     </button>
                     <button
                       type="button"
@@ -1381,13 +1644,13 @@ export function RecordsTabView({
                     onClick={() => setConfirmEmptyTrash(true)}
                     className="qb-btn-secondary inline-flex h-[38px] shrink-0 cursor-pointer items-center rounded-[9px] px-3 text-[12px] font-medium"
                   >
-                    清空纸篓
+                    清空纸篓（全部 {trashedRecords.length} 条）
                   </button>
                 ))}
             </div>
 
             {/* 废纸篓视角标题行（中性克制，零报错红条） */}
-            <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
+            <div className="mb-3 flex min-h-[24px] shrink-0 items-center justify-between gap-3">
               <div className="flex min-w-0 items-baseline gap-2">
                 <Trash2
                   size={13.5}
@@ -1407,12 +1670,51 @@ export function RecordsTabView({
                   {visibleTrashedRecords.length}
                 </span>
               </div>
-              <span
-                className="shrink-0 text-[11px] leading-[18px]"
-                style={{ color: "var(--text-faint)" }}
-              >
-                30 天后静默清除 · 悬停一键恢复
-              </span>
+              <div className="flex shrink-0 items-center gap-2">
+                <span
+                  className="shrink-0 text-[11px] leading-[18px]"
+                  style={{ color: "var(--text-faint)" }}
+                >
+                  30 天后静默清除
+                </span>
+                {isSelecting && visibleTrashedRecords.length > 1 && (
+                  <button
+                    type="button"
+                    data-batch-select-all="true"
+                    disabled={batchBusy}
+                    onClick={toggleSelectAllVisible}
+                    title={allVisibleSelected ? "取消全选当前页废稿" : "全选当前页废稿"}
+                    className="qb-drawer-view-tool shrink-0"
+                  >
+                    <span className="inline-flex items-center leading-none">
+                      {allVisibleSelected ? "取消本页" : "全选本页"}
+                    </span>
+                  </button>
+                )}
+                {visibleTrashedRecords.length > 0 && (
+                  <button
+                    type="button"
+                    data-drawer-multiselect-btn="true"
+                    data-active={isSelecting ? "true" : undefined}
+                    aria-pressed={isSelecting}
+                    title={isSelecting ? "退出多选 (Esc)" : "批量选择废稿（或 Ctrl+点击）"}
+                    onClick={() => {
+                      if (isSelecting) clearSelection();
+                      else setSelectionMode(true);
+                    }}
+                    className="qb-drawer-view-tool shrink-0"
+                  >
+                    {isSelecting ? (
+                      <X size={12} strokeWidth={1.85} />
+                    ) : (
+                      <SquareCheckBig size={12} strokeWidth={1.85} />
+                    )}
+                    <span className="inline-flex items-center leading-none">
+                      {isSelecting ? "退出多选" : "多选"}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* 废纸篓空态 或 双列褪色虚线纸卡 */}
@@ -1479,6 +1781,7 @@ export function RecordsTabView({
                   });
                   const remainingDays = getTrashRemainingDays(rec.trashedAt);
                   const busy = trashBusyId === rec.id;
+                  const isCardSelected = selectedIdSet.has(rec.id);
 
                   return (
                     <div
@@ -1486,17 +1789,49 @@ export function RecordsTabView({
                       role="button"
                       tabIndex={0}
                       data-trash-card-id={rec.id}
-                      onClick={() => setTrashDetailId(rec.id)}
+                      data-selected={isCardSelected ? "true" : undefined}
+                      onClick={(e) => {
+                        if (isSelecting || e.ctrlKey || e.metaKey || e.shiftKey) {
+                          e.preventDefault();
+                          toggleSelectRecord(rec.id, e.shiftKey);
+                          return;
+                        }
+                        setTrashDetailId(rec.id);
+                      }}
                       onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
-                          setTrashDetailId(rec.id);
+                          if (isSelecting) {
+                            toggleSelectRecord(rec.id, e.shiftKey);
+                          } else {
+                            setTrashDetailId(rec.id);
+                          }
                         }
                       }}
                       className="qb-drawer-trash-card"
                     >
+                      {isSelecting && (
+                        <button
+                          type="button"
+                          data-card-select-btn={rec.id}
+                          data-checked={isCardSelected ? "true" : undefined}
+                          aria-label={isCardSelected ? "取消选择此废稿" : "选择此废稿"}
+                          aria-pressed={isCardSelected}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelectRecord(rec.id, e.shiftKey);
+                          }}
+                          className="qb-card-check-btn"
+                        >
+                          <span className="qb-card-check-box">
+                            {isCardSelected && <Check size={9} strokeWidth={3} />}
+                          </span>
+                        </button>
+                      )}
+
                       <div
-                        className="line-clamp-3 text-[13.5px] font-medium leading-[1.56] tracking-[-0.005em]"
+                        className={`line-clamp-3 ${isSelecting ? "pr-6" : ""} text-[13.5px] font-medium leading-[1.56] tracking-[-0.005em]`}
                         style={{ color: "var(--text-secondary)" }}
                       >
                         {trashSearchTokens.length > 0
@@ -1655,6 +1990,7 @@ export function RecordsTabView({
                             type="button"
                             disabled={busy}
                             data-trash-restore-btn={rec.id}
+                            tabIndex={isSelecting ? -1 : undefined}
                             aria-label="恢复到草稿"
                             title="恢复到草稿"
                             onClick={() =>
@@ -1673,6 +2009,7 @@ export function RecordsTabView({
                             type="button"
                             disabled={busy}
                             data-trash-purge-btn={rec.id}
+                            tabIndex={isSelecting ? -1 : undefined}
                             aria-label="永久删除"
                             title="永久删除"
                             onClick={() =>
@@ -1693,7 +2030,11 @@ export function RecordsTabView({
                   const leftColumn = visibleTrashedRecords.filter((_, idx) => idx % 2 === 0);
                   const rightColumn = visibleTrashedRecords.filter((_, idx) => idx % 2 === 1);
                   return (
-                    <div className="qb-drawer-masonry" data-trash-card-grid="true">
+                    <div
+                      className="qb-drawer-masonry"
+                      data-trash-card-grid="true"
+                      data-selecting={isSelecting ? "true" : undefined}
+                    >
                       <div className="qb-drawer-masonry-col">
                         {leftColumn.map(renderTrashCard)}
                       </div>
@@ -1705,7 +2046,11 @@ export function RecordsTabView({
                 }
 
                 return (
-                  <div className="qb-drawer-grid-single" data-trash-card-grid="true">
+                  <div
+                    className="qb-drawer-grid-single"
+                    data-trash-card-grid="true"
+                    data-selecting={isSelecting ? "true" : undefined}
+                  >
                     {visibleTrashedRecords.map(renderTrashCard)}
                   </div>
                 );
@@ -1716,7 +2061,11 @@ export function RecordsTabView({
         ) : (
           <div
             className={`qb-scroll qb-drawer-main-scroll flex-1 overflow-y-auto px-6 pt-4 ${
-              visibleRecords.length === 0 ? "pb-0" : "pb-8"
+              visibleRecords.length === 0
+                ? "pb-0"
+                : selectedRecords.length > 0
+                  ? "pb-24"
+                  : "pb-8"
             }`}
           >
           <div className="flex min-h-full flex-col">
@@ -2093,47 +2442,84 @@ export function RecordsTabView({
               )}
             </div>
 
-            {showGroupHint && (
-              <button type="button" className="qb-hint qb-hint-group" data-hint="group"
-                onClick={dismissGroupHint}>
-                将卡片拖到另一张上，即可新建分组 <X size={12} />
-              </button>
-            )}
-            {viewStarredCount > 0 ? (
-              <button
-                type="button"
-                data-drawer-star-filter="true"
-                data-active={starOnly ? "true" : undefined}
-                aria-pressed={starOnly}
-                title={starOnly ? "点击退出星标筛选" : `仅看本视图星标（${viewStarredCount} 条）`}
-                onClick={() => setStarOnly((v) => !v)}
-                className="qb-drawer-star-filter shrink-0"
-              >
-                <Star
-                  size={11.5}
-                  className="shrink-0"
-                  fill={starOnly ? "currentColor" : "none"}
-                  style={starOnly ? { color: "var(--accent-beacon)" } : undefined}
-                />
-                <span className="inline-flex items-center gap-1 leading-none">
-                  <span>星标</span>
-                  <span className="tabular-nums" style={{ opacity: starOnly ? 1 : 0.78 }}>
-                    {viewStarredCount}
+            <div className="flex shrink-0 items-center gap-0.5">
+              {showGroupHint && !isSelecting && (
+                <button
+                  type="button"
+                  className="qb-hint qb-hint-group mr-1"
+                  data-hint="group"
+                  onClick={dismissGroupHint}
+                >
+                  将卡片拖到另一张上，即可新建分组 <X size={12} />
+                </button>
+              )}
+              {viewStarredCount > 0 && (
+                <button
+                  type="button"
+                  data-drawer-star-filter="true"
+                  data-active={starOnly ? "true" : undefined}
+                  aria-pressed={starOnly}
+                  title={starOnly ? "点击退出星标筛选" : `仅看本视图星标（${viewStarredCount} 条）`}
+                  onClick={() => setStarOnly((v) => !v)}
+                  className="qb-drawer-star-filter shrink-0"
+                >
+                  <Star
+                    size={12}
+                    strokeWidth={1.85}
+                    className="shrink-0"
+                    fill={starOnly ? "currentColor" : "none"}
+                    style={starOnly ? { color: "var(--accent-beacon)" } : undefined}
+                  />
+                  <span className="inline-flex items-center gap-1 leading-none">
+                    <span>星标</span>
+                    <span className="tabular-nums" style={{ opacity: starOnly ? 1 : 0.8 }}>
+                      {viewStarredCount}
+                    </span>
                   </span>
-                </span>
-              </button>
-            ) : !hasActiveFilter && !showGroupHint ? (
-              <span
-                className="shrink-0 text-[11px]"
-                style={{ color: "var(--text-faint)" }}
-              >
-                {activeGroup
-                  ? "拖至右侧换组、退回未分组或移回草稿"
-                  : visibleRecords.length > 0
-                    ? "拖入右侧抽屉 →"
-                    : ""}
-              </span>
-            ) : null}
+                </button>
+              )}
+              {isSelecting && visibleRecords.length > 1 && (
+                <button
+                  type="button"
+                  data-batch-select-all="true"
+                  disabled={batchBusy}
+                  onClick={toggleSelectAllVisible}
+                  title={allVisibleSelected ? "取消全选当前页" : "全选当前页"}
+                  className="qb-drawer-view-tool shrink-0"
+                >
+                  <span className="inline-flex items-center leading-none">
+                    {allVisibleSelected ? "取消本页" : "全选本页"}
+                  </span>
+                </button>
+              )}
+              {(visibleRecords.length > 0 || isSelecting) && (
+                <button
+                  type="button"
+                  data-drawer-multiselect-btn="true"
+                  data-active={isSelecting ? "true" : undefined}
+                  aria-pressed={isSelecting}
+                  title={
+                    isSelecting
+                      ? "退出多选 (Esc)"
+                      : "进入多选（或 Ctrl+点击 / Shift+连选）"
+                  }
+                  onClick={() => {
+                    if (isSelecting) clearSelection();
+                    else setSelectionMode(true);
+                  }}
+                  className="qb-drawer-view-tool shrink-0"
+                >
+                  {isSelecting ? (
+                    <X size={12} strokeWidth={1.85} className="shrink-0" />
+                  ) : (
+                    <SquareCheckBig size={12} strokeWidth={1.85} className="shrink-0" />
+                  )}
+                  <span className="inline-flex items-center leading-none">
+                    {isSelecting ? "退出多选" : "多选"}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* 卡片网格或空态 */}
@@ -2209,15 +2595,17 @@ export function RecordsTabView({
                       })
                     : { tags: [], sourceSnippet: null };
 
+                  const isCardSelected = selectedIdSet.has(rec.id);
                   const isDraggingThisCard =
-                    dragPayload?.kind === "card" && dragPayload.beaconId === rec.id;
+                    dragPayload?.kind === "card" && dragPayload.beaconIds.includes(rec.id);
                   const canStackDropOnThisCard =
                     !hasActiveFilter &&
                     (activeBucket === "draft" || activeBucket === "unfiled") &&
                     recBucket === activeBucket &&
                     dragPayload?.kind === "card" &&
+                    dragPayload.beaconIds.length === 1 &&
                     dragPayload.sourceBucket === activeBucket &&
-                    dragPayload.beaconId !== rec.id;
+                    dragPayload.beaconIds[0] !== rec.id;
                   const isStackDropActive =
                     canStackDropOnThisCard && stackDropCardId === rec.id;
                   const isCopied = copiedCardId === rec.id;
@@ -2239,24 +2627,55 @@ export function RecordsTabView({
                       data-drawer-card-id={rec.id}
                       data-palette={recGroup?.palette}
                       data-unread={isUnread ? "true" : undefined}
+                      data-selected={isCardSelected ? "true" : undefined}
                       data-dragging={isDraggingThisCard ? "true" : undefined}
                       data-stack-drop={isStackDropActive ? "true" : undefined}
                       data-copied={isCopied ? "true" : undefined}
                       draggable
-                      onClick={() => openDetailRecord(rec)}
+                      onClick={(e) => {
+                        if (isSelecting || e.ctrlKey || e.metaKey || e.shiftKey) {
+                          e.preventDefault();
+                          toggleSelectRecord(rec.id, e.shiftKey);
+                          return;
+                        }
+                        openDetailRecord(rec);
+                      }}
                       onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
-                          openDetailRecord(rec);
+                          if (isSelecting) {
+                            toggleSelectRecord(rec.id, e.shiftKey);
+                          } else {
+                            openDetailRecord(rec);
+                          }
                         }
                       }}
                       onDragStart={(e) => {
+                        const dragIds =
+                          isCardSelected && selectedIds.length > 1 ? [...selectedIds] : [rec.id];
+                        let sourceBucket: DrawerBucket | "mixed" = recBucket;
+                        if (dragIds.length > 1) {
+                          const buckets = new Set(
+                            selectedRecords.map((item) => resolveRecordBucket(item)),
+                          );
+                          sourceBucket = buckets.size === 1 ? recBucket : "mixed";
+                        }
                         e.dataTransfer.effectAllowed = "move";
-                        e.dataTransfer.setData("text/plain", `card:${rec.id}`);
+                        e.dataTransfer.setData("text/plain", `cards:${dragIds.join(",")}`);
+                        if (dragIds.length > 1) {
+                          const ghost = document.createElement("div");
+                          ghost.textContent = `移动 ${dragIds.length} 条记录`;
+                          ghost.style.cssText =
+                            "position:fixed;top:-99px;left:-99px;padding:6px 12px;border-radius:8px;background:#d97706;color:#fff;font-size:12px;font-weight:600;box-shadow:0 8px 20px rgba(0,0,0,0.22);";
+                          document.body.appendChild(ghost);
+                          e.dataTransfer.setDragImage(ghost, 16, 16);
+                          window.setTimeout(() => ghost.remove(), 0);
+                        }
                         setDragPayload({
                           kind: "card",
-                          beaconId: rec.id,
-                          sourceBucket: recBucket,
+                          beaconIds: dragIds,
+                          sourceBucket,
                         });
                       }}
                       onDragEnd={clearDragState}
@@ -2279,15 +2698,38 @@ export function RecordsTabView({
                       onDrop={(e) => {
                         if (!canStackDropOnThisCard || dragPayload?.kind !== "card") return;
                         e.preventDefault();
-                        const draggedId = dragPayload.beaconId;
+                        const draggedId = dragPayload.beaconIds[0];
                         clearDragState();
-                        void handleCreateGroupAction([draggedId, rec.id]);
+                        if (draggedId !== undefined) {
+                          void handleCreateGroupAction([draggedId, rec.id]);
+                        }
                       }}
                       className="qb-drawer-card"
                     >
+                      {/* 右上角纸质勾选槽（仅多选态显现，常态完全关闭不干扰阅读） */}
+                      {isSelecting && (
+                        <button
+                          type="button"
+                          data-card-select-btn={rec.id}
+                          data-checked={isCardSelected ? "true" : undefined}
+                          aria-label={isCardSelected ? "取消选择此条" : "选择此条"}
+                          aria-pressed={isCardSelected}
+                          title={isCardSelected ? "取消选择" : "选择此条"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelectRecord(rec.id, e.shiftKey);
+                          }}
+                          className="qb-card-check-btn"
+                        >
+                          <span className="qb-card-check-box">
+                            {isCardSelected && <Check size={9} strokeWidth={3} />}
+                          </span>
+                        </button>
+                      )}
+
                       {/* 搜索态轻标所属区/分组（常态隐藏，让原话成为第一视觉落点） */}
                       {hasActiveFilter && (
-                        <div className="flex items-center gap-1.5 text-[11.5px]">
+                        <div className={`flex items-center gap-1.5 ${isSelecting ? "pr-6" : ""} text-[11.5px]`}>
                           {recGroup ? (
                             <span className="inline-flex min-w-0 items-center gap-1 font-medium">
                               <span
@@ -2332,9 +2774,9 @@ export function RecordsTabView({
                         </div>
                       )}
 
-                      {/* 第一层：用户原话（100% 全宽零挤压） */}
+                      {/* 第一层：用户原话（常态 100% 全宽零挤压，多选态避让右上角勾选槽） */}
                       <div
-                        className="line-clamp-3 text-[14px] font-semibold leading-[1.48] tracking-[-0.005em]"
+                        className={`line-clamp-3 ${isSelecting && !hasActiveFilter ? "pr-6" : ""} text-[14px] font-semibold leading-[1.48] tracking-[-0.005em]`}
                         style={{ color: "var(--text-primary)" }}
                       >
                         {isStackDropActive
@@ -2501,6 +2943,7 @@ export function RecordsTabView({
                           <button
                             type="button"
                             data-card-copy-btn={rec.id}
+                            tabIndex={isSelecting ? -1 : undefined}
                             data-copied={isCopied ? "true" : undefined}
                             aria-label={isCopied ? "已复制" : "复制原文与选区"}
                             title={isCopied ? "已复制" : "复制原文与选区"}
@@ -2510,12 +2953,13 @@ export function RecordsTabView({
                             }}
                             className="qb-drawer-card-copy inline-flex h-[24px] w-[24px] cursor-pointer items-center justify-center rounded-[6px] border-0 p-0"
                           >
-                            {isCopied ? <Check size={12.5} /> : <Copy size={12.5} />}
+                            {isCopied ? <Check size={13} /> : <Copy size={13} />}
                           </button>
 
                           <button
                             type="button"
                             data-card-star-btn={rec.id}
+                            tabIndex={isSelecting && !isStarred ? -1 : undefined}
                             data-starred={isStarred ? "true" : undefined}
                             aria-label={isStarred ? "取消星标" : "标星"}
                             aria-pressed={isStarred}
@@ -2526,7 +2970,7 @@ export function RecordsTabView({
                             }}
                             className="qb-drawer-card-star inline-flex h-[24px] w-[24px] cursor-pointer items-center justify-center rounded-[6px] border-0 p-0"
                           >
-                            <Star size={12.5} fill={isStarred ? "currentColor" : "none"} />
+                            <Star size={13} fill={isStarred ? "currentColor" : "none"} />
                           </button>
                         </div>
                       </div>
@@ -2538,7 +2982,11 @@ export function RecordsTabView({
                   const leftColumn = visibleRecords.filter((_, idx) => idx % 2 === 0);
                   const rightColumn = visibleRecords.filter((_, idx) => idx % 2 === 1);
                   return (
-                    <div className="qb-drawer-masonry" data-drawer-card-grid="true">
+                    <div
+                      className="qb-drawer-masonry"
+                      data-drawer-card-grid="true"
+                      data-selecting={isSelecting ? "true" : undefined}
+                    >
                       <div className="qb-drawer-masonry-col">
                         {leftColumn.map(renderDrawerCard)}
                       </div>
@@ -2550,7 +2998,11 @@ export function RecordsTabView({
                 }
 
                 return (
-                  <div className="qb-drawer-grid-single" data-drawer-card-grid="true">
+                  <div
+                    className="qb-drawer-grid-single"
+                    data-drawer-card-grid="true"
+                    data-selecting={isSelecting ? "true" : undefined}
+                  >
                     {visibleRecords.map(renderDrawerCard)}
                   </div>
                 );
@@ -2560,6 +3012,62 @@ export function RecordsTabView({
           </div>
         </div>
         )}
+
+        {/* 底部实体纸夹托盘浮岛（仅在选中 ≥ 1 条时浮起，严格居中在左主翼） */}
+        <BatchSelectionDock
+          inTrash={inTrash}
+          selectedRecords={selectedRecords}
+          otherBucketSelectedCount={otherBucketSelectedCount}
+          drawerGroups={drawerGroups}
+          resolveRecordBucket={resolveRecordBucket}
+          busy={batchBusy}
+          onRemoveSelectedId={(id) => toggleSelectRecord(id, false)}
+          onClearSelection={clearSelection}
+          onBatchCopy={(mode) =>
+            runBatchAction(async () => {
+              await onBatchCopyBeacons(selectedIds, mode);
+            })
+          }
+          onBatchMoveToDraft={() =>
+            runBatchAction(async () => {
+              await handleMoveToDraftWithSettle(selectedIds);
+            })
+          }
+          onBatchMoveToGroup={(groupId, label) =>
+            runBatchAction(async () => {
+              await onBatchMoveBeaconsToGroup(selectedIds, groupId, label);
+              finishSelection(selectedIds);
+              triggerGroupSettle(groupId === null ? "unfiled" : groupId);
+            })
+          }
+          onBatchCreateGroup={() =>
+            runBatchAction(async () => {
+              await handleCreateGroupAction(selectedIds);
+            })
+          }
+          onBatchToggleStar={(nextStarred) =>
+            runBatchAction(async () => {
+              await onBatchSetBeaconsStarred(selectedIds, nextStarred);
+            })
+          }
+          onBatchTrash={() =>
+            runBatchAction(async () => {
+              await handleDropCardsToTrash(selectedIds);
+            })
+          }
+          onBatchRestoreFromTrash={() =>
+            runBatchAction(async () => {
+              await onBatchRestoreFromTrash(selectedIds);
+              finishSelection(selectedIds);
+            })
+          }
+          onBatchPermanentlyDelete={() =>
+            runBatchAction(async () => {
+              await onBatchPermanentlyDelete(selectedIds);
+              finishSelection(selectedIds);
+            })
+          }
+        />
       </section>
 
       {/* 右翼：上方前场草稿（A2 微散活页叠）+ 渐隐细金线 + 下方后场抽屉（未分组 + 彩色纸叠）+ 底部通栏废纸篓 */}
@@ -2577,6 +3085,9 @@ export function RecordsTabView({
         searchDraftHitCount={searchDraftHitCount}
         searchUnfiledHitCount={searchUnfiledHitCount}
         searchHitCountByGroup={searchHitCountByGroup}
+        selectedDraftCount={selectedDraftCount}
+        selectedUnfiledCount={selectedUnfiledCount}
+        selectedCountByGroup={selectedCountByGroup}
         trashedCount={trashedRecords.length}
         editingGroupId={editingGroupId}
         settlingBucket={settlingBucket}
@@ -2634,10 +3145,12 @@ export function RecordsTabView({
         onStartEditGroup={setEditingGroupId}
         onRenameGroup={onRenameDrawerGroup}
         onDeleteGroup={handleDeleteGroupAction}
-        onDropCardToDraft={handleMoveToDraftWithSettle}
-        onDropCardToUnfiled={(beaconId) => handleMoveToGroupWithSettle(beaconId, null)}
-        onDropCardToGroup={(beaconId, groupId) => handleMoveToGroupWithSettle(beaconId, groupId)}
-        onDropCardToTrash={onTrashRecord}
+        onDropCardsToDraft={(ids) => runBatchAction(() => handleMoveToDraftWithSettle(ids))}
+        onDropCardsToUnfiled={(ids) => runBatchAction(() => handleMoveToGroupWithSettle(ids, null))}
+        onDropCardsToGroup={(beaconIds, groupId) =>
+          runBatchAction(() => handleMoveToGroupWithSettle(beaconIds, groupId))
+        }
+        onDropCardsToTrash={(ids) => runBatchAction(() => handleDropCardsToTrash(ids))}
         onReorderBuckets={handleReorderBucketsAction}
         onDragDrawerBucketStart={(bucket) => setDragPayload({ kind: "drawer-bucket", bucket })}
         onDragEnd={clearDragState}

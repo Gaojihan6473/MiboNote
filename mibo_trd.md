@@ -116,6 +116,8 @@ flowchart TB
    * 展开预览内框选裁剪按归一化矩形调用 `crop_capture_screenshot`；提交时原子写入 `<data_dir>/attachments/<uuid>.jpg` 并记录相对路径至 `beacons.image_path`；启动时清理孤儿附件，14 天归档保留图片支持恢复，删除记录延至 5 秒撤销期满再物理删除。
 4. **选区/画面预览零闪烁动效：** 有选区时 Rust 在显示 `beacon-capture` 前一次性预留最多 104 逻辑像素（96px 滚动区 + 8px 间距），经 `beacon:capture-opened` 通知前端；展开/收起在已预留原生窗内由 CSS Grid `210ms` 过渡完成，杜绝透明 WebView2 双向 `SetWindowPos` 闪烁；画面胶囊以左边缘为锚点执行 `170ms` 入场过渡，遵循系统“减少动态效果”设置。
 
+捕获窗重新唤起时，Rust 检查已附截图的 180 秒暂存期，过期时同步移除原图和裁剪图。工作台内唤起捕获时独立标记返回目标，避免误激活历史外窗。托盘和设置使用 `beacon:capture-paused-changed` 同步暂停状态，保存外观等无关设置时传 `updateCapturePaused: false`，沿用当前暂停值。
+
 ### 2.3 实时语音转写管线
 * 模块位于 `src-tauri/src/voice/`：独立 `cpal` 线程按需采麦并重采样为 16kHz 单声道 `pcm_s16le` 每 40ms 分帧，经 `tokio-tungstenite` 连接科大讯飞实时转写大模型（`wss://office-api-ast-dx.iflyaisol.com/ast/communicate/v1`，HMAC-SHA1 鉴权），硬限制单次 60 秒；
 * `voice_app_id` 存入设置 JSON，`APIKey` / `APISecret` 托管于 Windows Credential Manager；状态与文本经 `beacon:voice-state` / `beacon:voice-transcript` 事件实时推送至捕获窗，停止/超时/关闭瞬间发送结束帧并立即销毁音频流。
@@ -139,9 +141,9 @@ flowchart TB
 ### 2.5 AI 推理管线、本地闭环与外部出口
 * **统一协议与多模态降级：** `LlmClient` 适配任意 OpenAI 兼容 `/v1/chat/completions` 端点（含本地 Ollama）；`MessageContent` 采用 `#[serde(untagged)]` 枚举（无图序列化为纯文本，有图时仅 `user` 角色发送 `text + image_url`）；遇 `400/422` 判定模型不支持视觉时，有文字则降级纯文本重试，纯图零字则静默转 `ready` 待切换视觉模型后补算。
 * **模型预设与结构化约束：** `src/windows/review/helpers.ts` 按厂商/模型维护多端点预设，新配置默认 DeepSeek `deepseek-flash`（直连关闭思考模式）；直连 OpenAI GPT-5/6 探测用 `max_completion_tokens` 且省略采样温度；优先 `response_format: json_schema`，不支持则退回 Prompt 约束 + 严格 `serde_json` 校验；`PerspectiveKind` 支持 6 类现行视角并向下兼容 `challenge | history | mvp` 及 `#[serde(other)]` 兜底；网络失败按 `10s / 30s / 2m / 10m` 指数退避重试，解析失败最多重试 2 次。
-* **识趣门控与成本防线：** 单次选区硬截断 ≤ 1500 字符；Prompt 含备忘/行动速记门控与历史标签词表（非废纸篓 Top 20 高频标签 + 本地相似历史记录补漏标签，仅传标签词不外发原文），输出采用 `reusedTags` / `newTags` 先复用再新建并向下兼容 `topicTags`；支持「手动按需生成 AI 线索」开关与每日推演软上限。
+* **识趣门控与成本防线：** 单次选区硬截断 ≤ 1500 字符；Prompt 含备忘/行动速记门控与历史标签词表（非废纸篓 Top 20 高频标签 + 本地相似历史记录补漏标签，仅传标签词不外发原文），输出采用 `reusedTags` / `newTags` 先复用再新建并向下兼容 `topicTags`；支持「手动按需生成 AI 线索」开关与每日自动整理上限。单个 Worker 领取任务时跳过冷却中的 ID，发送前复查额度，超限自动任务转为本地 ready。自动任务的 pending_hint / user_hint 为 NULL，手动无补词存空串，手动补词存实际文本。旧数据不迁移，历史无补词的手动分析仍可能计入当天额度。
 * **无 API Key 本地闭环与原位补算：** 未配置有效云端凭据且非本地端点时，`submit_beacon` 直接以 `status = 'ready'` 入库，详情与导出通过 `LEFT JOIN` 完整运作；补填凭据后 Worker 先清空 `queued`，空闲时对仍在 `ready` 且缺分析的记录调用 `attach_analysis_preserving_status` 原位补算（不篡改用户已改状态，遇 401/403 暂停而不将本地记录标为 `failed`）。
-* **逃生舱与本地导出：** 逃生舱将原话与保留选区写入剪贴板，优先以 URL Query（编码 ≤ 2000 字符）打开目标 AI，否则打开首页并提示粘贴；`MarkdownExporter` 先写 `.tmp` 再原子重命名，输出标准 YAML Frontmatter 并同步图片至 `assets/<uuid>.jpg`。
+* **逃生舱与本地导出：** 逃生舱将原话与保留选区写入剪贴板，优先以 URL Query（编码 ≤ 2000 字符）打开目标 AI，否则打开首页并提示粘贴；`MarkdownExporter` 先写 `.tmp` 再原子重命名，输出标准 YAML Frontmatter 并同步图片至 `assets/<uuid>.jpg`。图片读写失败中止导出，不更新导出状态。单文件和附件同内容复用、异内容加序号另存。周度段落以 UUID 注释识别，冲突返回错误，历史无标记段落仅在导出路径相同且内容匹配时复用。逃生舱跳转后若图片或数据库写入失败，回传错误并保留输入供本地重试。
 
 ---
 
@@ -329,8 +331,8 @@ CLI 先按授权范围查找候选，再复用第 6.1 节的读取与组合函�
 | 可选 MCP | 目标客户端确有需求时，用本地 stdio 封装同一查询和授权逻辑 | 同一授权、同一输入下，返回范围和来源一致 |
 
 1. **进程与契约。** 从首次公开 CLI 起，固定已公开的子命令、参数含义、JSON 字段类型与退出码。同系列允许兼容新增，破坏性变更应升级次版本并提供迁移说明。 CLI 只读打开已有数据，禁止执行建库、迁移、清理或状态更新。标准输出仅返回请求结果，标准错误仅给脱敏诊断。空结果正常返回，参数错误、拒绝访问、库版本不兼容和读取失败以不同错误码区分。支持有界分页和稳定排序。敏感查询可经标准输入传入，避免进入命令历史。
-2. **访问边界。** 外部读取须显式启用。由 QB 保存授权范围，每次查询、按 ID 读取和取附件都重新校验，调用方参数只能缩小范围。默认仅返回必要元数据，正文与现场按授权读取。禁止任意 SQL、任意路径、密钥访问和写入。撤销阻止后续请求，无法收回已交付内容。
-3. **威胁边界。** 只读限制约束 QB 提供的接口。具备同一系统用户文件权限的进程可能直接读取本地文件，不能把 CLI 或 MCP 当作操作系统沙箱。外部工具须将记录及摘录视为材料，不能据此扩大授权或执行其中的命令。
+2. **访问边界。** 外部读取须显式启用。由 Mibo Note 保存授权范围，每次查询、按 ID 读取和取附件都重新校验，调用方参数只能缩小范围。默认仅返回必要元数据，正文与现场按授权读取。禁止任意 SQL、任意路径、密钥访问和写入。撤销阻止后续请求，无法收回已交付内容。
+3. **威胁边界。** 只读限制约束 Mibo Note 提供的接口。具备同一系统用户文件权限的进程可能直接读取本地文件，不能把 CLI 或 MCP 当作操作系统沙箱。外部工具须将记录及摘录视为材料，不能据此扩大授权或执行其中的命令。
 4. **回归矩阵。** 覆盖未授权、跨范围 ID、附件越界、撤销、中文路径、并发桌面写入、空库和旧版库。对照前后数据验证零写入。按 PRD 对比手动与 CLI 的实际任务成本，再决定是否增加 MCP。
 
 <a id="retrieval-options"></a>
@@ -344,7 +346,7 @@ CLI 先按授权范围查找候选，再复用第 6.1 节的读取与组合函�
 ## 7. 实际代码目录结构
 
 ```text
-QueryBeacon/
+MiboNote/
 ├── src-tauri/src/                  # Rust 核心与 Windows 原生适配层
 │   ├── main.rs                     # 二进制入口
 │   ├── lib.rs                      # 多窗口生命周期、托盘与后台调度装配
@@ -377,6 +379,7 @@ QueryBeacon/
 │   │   └── credentials.rs          # Windows Credential Manager 密钥托管
 │   └── export/
 │       ├── markdown.rs             # 本地 Markdown 原子直写与图片同步
+│       ├── handoff.rs              # 跨分组批量复制与按序上下文组装（复用只读规则）
 │       └── escape_hatch.rs         # 外部 AI URL/剪贴板单向抛射
 └── src/                            # React + TypeScript 多窗口前端
     ├── main.tsx                    # 窗口路由入口
@@ -387,5 +390,5 @@ QueryBeacon/
         ├── EdgeWindow.tsx          # 右缘停靠耳片与微光提示
         ├── CaptureWindow.tsx       # 悬浮捕获气泡、上下文胶囊与语音录音
         ├── ReviewWindow.tsx        # 主面板二段式顶栏容器、窗口控制与设置浮层
-        └── review/                 # 草稿、双翼抽屉（DrawerGroupRail / DrawerDetailModal）、详情、批注编辑与设置浮层
+        └── review/                 # 草稿、双翼抽屉（DrawerGroupRail / DrawerDetailModal）、批量操作托盘（BatchSelectionDock）、详情、批注编辑与设置浮层
 ```

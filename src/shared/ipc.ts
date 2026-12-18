@@ -4,6 +4,8 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ApiKeyStatus,
   AppSettings,
+  BatchCopyMode,
+  BatchCopyPayload,
   BeaconRecordItem,
   CaptureDragState,
   CaptureImagePreview,
@@ -176,6 +178,30 @@ export const ipc = {
 
   emptyTrash: (): Promise<number> => invoke<number>("empty_trash"),
 
+  batchMoveBeaconsToGroup: (beaconIds: number[], groupId: number | null): Promise<number> =>
+    invoke<number>("batch_move_beacons_to_group", { beaconIds, groupId }),
+
+  batchMoveBeaconsToDraft: (beaconIds: number[]): Promise<number> =>
+    invoke<number>("batch_move_beacons_to_draft", { beaconIds }),
+
+  batchSetBeaconsStarred: (beaconIds: number[], starred: boolean): Promise<number> =>
+    invoke<number>("batch_set_beacons_starred", { beaconIds, starred }),
+
+  batchTrashBeacons: (beaconIds: number[]): Promise<number[]> =>
+    invoke<number[]>("batch_trash_beacons", { beaconIds }),
+
+  batchUndoTrashBeacons: (beaconIds: number[]): Promise<number> =>
+    invoke<number>("batch_undo_trash_beacons", { beaconIds }),
+
+  batchRestoreFromTrash: (beaconIds: number[]): Promise<number> =>
+    invoke<number>("batch_restore_from_trash", { beaconIds }),
+
+  batchPermanentlyDeleteBeacons: (beaconIds: number[]): Promise<number> =>
+    invoke<number>("batch_permanently_delete_beacons", { beaconIds }),
+
+  batchCopyBeacons: (beaconIds: number[], mode: BatchCopyMode): Promise<BatchCopyPayload> =>
+    invoke<BatchCopyPayload>("batch_copy_beacons", { beaconIds, mode }),
+
   saveBeaconText: (beaconId: number, rawInput: string): Promise<string> =>
     invoke<string>("save_beacon_text", { beaconId, rawInput }),
 
@@ -240,8 +266,8 @@ export const ipc = {
 
   getSettings: (): Promise<AppSettings> => invoke<AppSettings>("get_settings"),
 
-  saveSettings: (settings: AppSettings): Promise<void> =>
-    invoke<void>("save_settings", { settings }),
+  saveSettings: (settings: AppSettings, updateCapturePaused: boolean): Promise<void> =>
+    invoke<void>("save_settings", { settings, updateCapturePaused }),
 
   getApiKeyStatus: (): Promise<ApiKeyStatus> =>
     invoke<ApiKeyStatus>("get_api_key_status"),
@@ -327,6 +353,9 @@ export const ipc = {
 
   onDataChanged: (handler: () => void): Promise<UnlistenFn> =>
     listen<void>("beacon:data-changed", () => handler()),
+
+  onCapturePausedChanged: (handler: (paused: boolean) => void): Promise<UnlistenFn> =>
+    listen<boolean>("beacon:capture-paused-changed", (e) => handler(e.payload)),
 
   onThemeChanged: (handler: (theme: AppSettings["theme"]) => void): Promise<UnlistenFn> =>
     listen<AppSettings["theme"]>("beacon:theme-changed", (e) => handler(e.payload)),

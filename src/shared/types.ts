@@ -230,3 +230,13 @@ export interface EscapeResult {
 export interface ExportResult {
   filePath: string;
 }
+
+export type BatchCopyMode = "raw" | "context";
+
+export interface BatchCopyPayload {
+  text: string;
+  recordCount: number;
+  missingRawCount: number;
+  imageCount: number;
+  missingRecordIds: number[];
+}

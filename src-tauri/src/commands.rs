@@ -1,12 +1,12 @@
 use crate::engine::reveal_gate;
-use crate::export::escape_hatch;
 use crate::export::markdown::{MarkdownExporter, NoteExporter};
+use crate::export::{escape_hatch, handoff};
 use crate::llm::client::{is_local_endpoint, LlmClient, LlmError};
 use crate::models::{
-    AiGenerateMode, ApiKeyStatus, AppSettings, BeaconRecordItem, CaptureDragState,
-    CaptureImagePreview, CaptureSessionContext, ContextSource, DiscardReason, DrawerGroupItem,
-    EdgeStatePayload, EscapeResult, ExportResult, LlmTestResult, ReviewCardItem, ReviewTab,
-    TelemetrySummary, ThemeMode, VoiceCredentialStatus,
+    AiGenerateMode, ApiKeyStatus, AppSettings, BatchCopyMode, BatchCopyPayload, BeaconRecordItem,
+    CaptureDragState, CaptureImagePreview, CaptureSessionContext, ContextSource, DiscardReason,
+    DrawerGroupItem, EdgeStatePayload, EscapeResult, ExportResult, LlmTestResult, ReviewCardItem,
+    ReviewTab, TelemetrySummary, ThemeMode, VoiceCredentialStatus,
 };
 use crate::os::context::screenshot::{self, CaptureScreenshotState};
 use crate::os::edge_probe::{self, CAPTURE_OPEN, EDGE_DRAGGING};
@@ -98,7 +98,14 @@ fn hide_capture_and_restore_focus(app: &AppHandle, flash_edge: bool, restore_foc
         }
     }
 
-    if restore_focus {
+    let from_review = focus::CAPTURE_FROM_REVIEW.swap(false, Ordering::AcqRel);
+    if restore_focus && from_review {
+        if let Some(review) = app.get_webview_window("beacon-review") {
+            if review.is_visible().unwrap_or(false) {
+                let _ = review.set_focus();
+            }
+        }
+    } else if restore_focus {
         focus::restore_prev_hwnd();
     }
 }
@@ -387,28 +394,46 @@ pub fn escape_to_ai(
     if raw_input.trim().is_empty() && selection.is_none() && attached_image.is_none() {
         return Err("请输入内容、附带选区或附带画面".to_string());
     }
-    let settings = state.db.get_settings().map_err(|e| e.to_string())?;
+    let settings = state
+        .db
+        .get_settings()
+        .map_err(|_| "读取设置失败，请重试")?;
 
     let effective_input = if raw_input.trim().is_empty() && selection.is_none() {
-        "（附带了当前画面截图，请在页面粘贴查看）"
+        "请帮我分析截图中的内容，我会另行添加截图。"
     } else {
         raw_input.trim()
     };
     let result =
         escape_hatch::launch_escape_hatch(effective_input, selection, &settings.escape_target_url)
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| match error {
+                escape_hatch::EscapeError::Clipboard(_) => "复制失败，请重试",
+                escape_hatch::EscapeError::Launch(_) => "文字已复制，未能打开外部 AI",
+            })?;
 
     let uuid = Uuid::new_v4().to_string();
-    let saved_image_path = attached_image.as_ref().and_then(|img| {
-        attachments::save_jpeg_atomic(&state.data_dir, &uuid, &img.jpeg_bytes).ok()
-    });
-    let _ = state.db.insert_beacon_with_image(
-        &uuid,
-        raw_input.trim(),
-        &ctx,
-        saved_image_path.as_deref(),
-        "escalated",
-    );
+    let save_failed = "外部 AI 已打开，本地保存失败，按 Enter 重试保存";
+    let saved_image_path = attached_image
+        .as_ref()
+        .map(|img| attachments::save_jpeg_atomic(&state.data_dir, &uuid, &img.jpeg_bytes))
+        .transpose()
+        .map_err(|_| save_failed)?;
+    if state
+        .db
+        .insert_beacon_with_image(
+            &uuid,
+            raw_input.trim(),
+            &ctx,
+            saved_image_path.as_deref(),
+            "escalated",
+        )
+        .is_err()
+    {
+        if let Some(rel) = saved_image_path.as_deref() {
+            attachments::remove_attachment_quietly(&state.data_dir, rel);
+        }
+        return Err(save_failed.into());
+    }
     state.capture_generation.fetch_add(1, Ordering::AcqRel);
     if let Ok(mut shot) = state.capture_screenshot.lock() {
         shot.clear_all();
@@ -443,7 +468,7 @@ pub fn finish_capture_hide(
     state.voice.abort_session();
     if let Ok(mut shot) = state.capture_screenshot.lock() {
         if keep_image_draft.unwrap_or(false) {
-            shot.clear_staged();
+            shot.keep_draft();
         } else {
             shot.clear_all();
         }
@@ -1195,6 +1220,150 @@ pub fn empty_trash(app: AppHandle, state: State<'_, AppState>) -> Result<usize, 
 }
 
 #[tauri::command]
+pub fn batch_move_beacons_to_group(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    beacon_ids: Vec<i64>,
+    group_id: Option<i64>,
+) -> Result<usize, String> {
+    let moved = state
+        .db
+        .move_beacons_to_group(&beacon_ids, group_id)
+        .map_err(|e| e.to_string())?;
+    if moved > 0 {
+        reveal_gate::evaluate_and_emit(&app, &state.db);
+        let _ = app.emit("beacon:data-changed", ());
+    }
+    Ok(moved)
+}
+
+#[tauri::command]
+pub fn batch_move_beacons_to_draft(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    beacon_ids: Vec<i64>,
+) -> Result<usize, String> {
+    let moved = state
+        .db
+        .move_beacons_to_draft(&beacon_ids)
+        .map_err(|e| e.to_string())?;
+    if moved > 0 {
+        reveal_gate::evaluate_and_emit(&app, &state.db);
+        let _ = app.emit("beacon:data-changed", ());
+    }
+    Ok(moved)
+}
+
+#[tauri::command]
+pub fn batch_set_beacons_starred(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    beacon_ids: Vec<i64>,
+    starred: bool,
+) -> Result<usize, String> {
+    let updated = state
+        .db
+        .set_beacons_starred(&beacon_ids, starred)
+        .map_err(|e| e.to_string())?;
+    if updated > 0 {
+        let _ = app.emit("beacon:data-changed", ());
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn batch_trash_beacons(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    beacon_ids: Vec<i64>,
+) -> Result<Vec<i64>, String> {
+    let trashed = state
+        .db
+        .trash_beacons(&beacon_ids)
+        .map_err(|e| e.to_string())?;
+    if !trashed.is_empty() {
+        reveal_gate::evaluate_and_emit(&app, &state.db);
+        let _ = app.emit("beacon:data-changed", ());
+    }
+    Ok(trashed)
+}
+
+#[tauri::command]
+pub fn batch_undo_trash_beacons(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    beacon_ids: Vec<i64>,
+) -> Result<usize, String> {
+    let (restored, queued) = state
+        .db
+        .undo_trash_beacons(&beacon_ids)
+        .map_err(|e| e.to_string())?;
+    if queued {
+        state.queue_notify.notify_one();
+    }
+    if restored > 0 {
+        reveal_gate::evaluate_and_emit(&app, &state.db);
+        let _ = app.emit("beacon:data-changed", ());
+    }
+    Ok(restored)
+}
+
+#[tauri::command]
+pub fn batch_restore_from_trash(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    beacon_ids: Vec<i64>,
+) -> Result<usize, String> {
+    let restored = state
+        .db
+        .restore_beacons_from_trash(&beacon_ids)
+        .map_err(|e| e.to_string())?;
+    if restored > 0 {
+        reveal_gate::evaluate_and_emit(&app, &state.db);
+        let _ = app.emit("beacon:data-changed", ());
+    }
+    Ok(restored)
+}
+
+#[tauri::command]
+pub fn batch_permanently_delete_beacons(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    beacon_ids: Vec<i64>,
+) -> Result<usize, String> {
+    let (removed, image_paths) = state
+        .db
+        .permanently_delete_beacons(&beacon_ids)
+        .map_err(|e| e.to_string())?;
+    for rel in image_paths {
+        attachments::remove_attachment_quietly(&state.data_dir, &rel);
+    }
+    if removed > 0 {
+        reveal_gate::evaluate_and_emit(&app, &state.db);
+        let _ = app.emit("beacon:data-changed", ());
+    }
+    Ok(removed)
+}
+
+#[tauri::command]
+pub fn batch_copy_beacons(
+    state: State<'_, AppState>,
+    beacon_ids: Vec<i64>,
+    mode: BatchCopyMode,
+) -> Result<BatchCopyPayload, String> {
+    let (records, missing_ids) = state
+        .db
+        .get_records_by_ids_ordered(&beacon_ids)
+        .map_err(|e| e.to_string())?;
+    if records.is_empty() {
+        return Err("没有可复制的记录".to_string());
+    }
+    let payload = handoff::format_beacons_for_copy(&records, mode, missing_ids);
+    escape_hatch::write_clipboard_unicode(&payload.text).map_err(|e| e.to_string())?;
+    Ok(payload)
+}
+
+#[tauri::command]
 pub fn review_export_beacon(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1498,6 +1667,7 @@ pub fn save_settings(
     app: AppHandle,
     state: State<'_, AppState>,
     mut settings: AppSettings,
+    update_capture_paused: Option<bool>,
 ) -> Result<(), String> {
     if !(1..=24).contains(&settings.reveal_delay_hours) {
         return Err("记录后的提醒延迟须为 1–24 小时".to_string());
@@ -1506,6 +1676,9 @@ pub fn save_settings(
         return Err("每日自动整理上限须为 1–500 条".to_string());
     }
     // 保留用户通过托盘右键或拖拽停靠小块调整的最新状态，避免被设置页旧快照覆盖
+    if update_capture_paused == Some(false) {
+        settings.capture_paused = CAPTURE_PAUSED.load(Ordering::Acquire);
+    }
     settings.edge_anchor_y_ratio = edge_probe::get_edge_anchor_y_ratio();
     settings.edge_hidden = edge_probe::EDGE_HIDDEN.load(Ordering::Acquire);
     state
@@ -1513,6 +1686,7 @@ pub fn save_settings(
         .save_settings(&settings)
         .map_err(|e| e.to_string())?;
     CAPTURE_PAUSED.store(settings.capture_paused, Ordering::Release);
+    let _ = app.emit("beacon:capture-paused-changed", settings.capture_paused);
     state.queue_notify.notify_one();
     reveal_gate::evaluate_and_emit(&app, &state.db);
     let voice_configured = credentials::get_voice_credential_status(&settings.voice_app_id)

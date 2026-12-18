@@ -1,6 +1,6 @@
 # Mibo Note 版本路线与进度
 
-> **2026-12-18 更新** · 最新公开预发布版 [v0.2.8](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.8) · 当前迭代 **v0.2.9** · 下一目标 **v0.3.0**
+> **2026-12-18 更新** · 最新公开预发布版 [v0.2.9](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.9) · 当前观察 **v0.2.9** · 下一目标 **v0.3.0**
 
 当前优先验收桌面交互，观察草稿沉降后能否可靠找回。版本计划、任务进度和发布状态统一在这里维护。需求见 [PRD](mibo_prd.md)，实现约束见 [TRD](mibo_trd.md)，取舍原则见 [产品哲学](mibo_philosophy.md)。
 
@@ -30,10 +30,10 @@
 
 **交付验收** · 按 [开发门禁](AGENTS.md) 和 [TRD 第 5 节](mibo_trd.md) 核对同一交付提交。
 
-- [ ] 前端类型检查与 Rust 格式、静态检查、单元测试通过（`pnpm tsc --noEmit`、`cargo fmt --all --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`）
-- [ ] 更新桌面 Release（`mibo-note.exe` `0.2.9`）与桌面快捷方式
-- [ ] 构建 Windows 安装包 `Mibo.Note_0.2.9_x64-setup.exe`，核验包内 `mibo-note.exe` 版本 `0.2.9` / SHA-256 并通过完整真机冒烟
-- [ ] 核对远端交付提交、公开发布页 [v0.2.9](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.9)、匿名下载 SHA-256 与 [README](README.md) 下载入口
+- [x] 前端类型检查与 Rust 格式、静态检查、单元测试通过（`pnpm tsc --noEmit`、`cargo fmt --all --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test` 57 通过 / 1 项讯飞实连忽略）
+- [x] 更新桌面 Release（`mibo-note.exe` `0.2.9`，SHA-256 `D132793BC552E803C750A79607AC1255D601C298007A20729795D07205503799`）与桌面快捷方式
+- [x] 构建 Windows 安装包 `Mibo.Note_0.2.9_x64-setup.exe`（本地产物 `Mibo Note_0.2.9_x64-setup.exe`，SHA-256 `74EF5D9E1DA60818C3921DFBFDE2B60B5162E2F2BD608053DB30BEA4E8FBED25`），核验包内 `mibo-note.exe` 版本 `0.2.9` / 产品名 `Mibo Note`（SHA-256 `4F0D5D056E6A443AEA05416FED09B162E9E8433369574FD2F507E1EB16863494`，与 Release 仅差 3 字节 NSIS 打包标记）并通过完整真机冒烟
+- [x] 核对远端交付提交 `8cec366`、公开发布页 [v0.2.9](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.9)（HTTP 200）、匿名下载 SHA-256（`74ef5d9e1da60818c3921dfbfde2b60b5162e2f2bd608053db30bea4e8fbed25`）与 [README](README.md) 下载入口
 
 **产品观察** · 按 [PRD §4.2](mibo_prd.md#desktop-validation) 单独跟踪。起始日期与样本待记录，公开发布不代表观察完成。
 
@@ -79,6 +79,7 @@
 
 | 版本 | 主要交付 |
 | :--- | :--- |
+| [v0.2.9](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.9) | 跨分组纸页多选与底部实体纸夹托盘、事务化批量整理与撤销、统一按序批量复制（排除 AI 线索）及全流程体验修复 |
 | [v0.2.8](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.8) | 全面切换 Mibo Note 包名/标识与老数据自动迁移、捕获窗呼出提速、托盘修复、耳片动效与字标文案精修 |
 | [v0.2.7](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.7) | Mibo Note 品牌与启动动效、工作台检索/阅读与首次提示 |
 | [v0.2.6](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.6) | 抽屉与标签优化 |

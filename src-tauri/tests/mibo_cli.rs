@@ -723,3 +723,109 @@ fn cli_handles_empty_missing_and_incompatible_stores() {
     assert_eq!(empty_json["items"], serde_json::json!([]));
     let _ = std::fs::remove_dir_all(&empty_dir);
 }
+
+#[test]
+fn guided_search_preserves_legacy_behavior_and_scopes_evidence() {
+    let root = temp_dir_with_chinese_name("guided");
+    let (conn, ids) = seed_fixture(&root);
+    let policy = serde_json::json!({
+        "enabled":true,"includeDrafts":true,"includeUnfiled":false,
+        "allowedGroupIds":[ids.allowed_group_id],"allowTextAndNotes":true,
+        "allowExcerptAndSource":true,"allowImages":false,"allowAiClues":false
+    });
+    write_external_read_settings(&conn, policy.clone());
+    let read = |args: &[&str], input: Option<&str>| -> Value {
+        let res = run_cli(&root, args, input);
+        assert_eq!(res.exit_code, 0, "{}", res.stderr);
+        serde_json::from_str(&res.stdout).unwrap()
+    };
+    let status = read(&["status"], None);
+    assert_eq!(
+        status["capabilities"],
+        serde_json::json!(["search.any", "search.snippets", "search.sort.relevance"])
+    );
+    let legacy = read(&["search", "自动"], None);
+    assert!(legacy["items"][0].get("snippet").is_none());
+    assert!(legacy["items"][0].get("matchedGroups").is_none());
+    assert_eq!(read(&["search", "注意力", "纠偏率"], None)["total"], 0);
+    let query = [
+        "search",
+        "--any",
+        "--sort",
+        "relevance",
+        "--snippets",
+        "--stdin",
+    ];
+    let input = Some("注意力 批注\n手写\n纠偏率\n边界条件\n私人抽屉\n废纸篓\n");
+    let result = read(&query, input);
+    assert_eq!(result["total"], 2);
+    let first = &result["items"][0];
+    assert_eq!(first["id"], ids.draft_id);
+    assert_eq!(first["matchedGroups"], serde_json::json!([0, 1]));
+    assert_eq!(first["snippet"]["field"], "user_note");
+    assert_eq!(first["snippet"]["text"], "草稿手写批注");
+    assert_eq!(result["items"][1]["snippet"]["field"], "context_text");
+    let page = read(
+        &[
+            "search",
+            "--any",
+            "--sort",
+            "relevance",
+            "--offset",
+            "1",
+            "--limit",
+            "1",
+            "注意力 批注",
+            "手写",
+            "纠偏率",
+        ],
+        None,
+    );
+    assert_eq!(page["items"][0]["id"], ids.allowed_rec_id);
+    assert_eq!(
+        read(&["search", "--any", "注意力 纠偏率"], None)["total"],
+        0
+    );
+    for args in [vec!["search", "--any"], vec!["search", "--sort", "bad"]] {
+        assert_eq!(run_cli(&root, &args, None).exit_code, 2);
+    }
+    let long = format!("{}NeedLE{}", "İ中🌱".repeat(60), "尾".repeat(90));
+    conn.execute(
+        "UPDATE beacons SET user_note=?1 WHERE id=?2",
+        params![long, ids.draft_id],
+    )
+    .unwrap();
+    let hit = read(&query, Some("needle"));
+    let snippet = hit["items"][0]["snippet"]["text"].as_str().unwrap();
+    assert!(snippet.contains("NeedLE"));
+    assert_eq!(snippet.chars().count(), 80);
+    let mut limited = policy;
+    limited["allowAiClues"] = true.into();
+    write_external_read_settings(&conn, limited.clone());
+    // Newer record matches the excerpt. Older draft matches two AI fields.
+    let ranked = read(&query, Some("边界条件\nAI要点\n纠偏率"));
+    assert_eq!(ranked["total"], 2);
+    assert_eq!(ranked["items"][0]["id"], ids.allowed_rec_id);
+    assert_eq!(ranked["items"][1]["snippet"]["field"], "ai_clues");
+    // Both match personal text. Extra AI matches must neither win the tie
+    // nor replace the personal snippet. Keep all matched group IDs.
+    let mixed = read(&query, Some("边界条件\nAI要点\n注意力\n只读"));
+    assert_eq!(mixed["items"][0]["id"], ids.allowed_rec_id);
+    assert_eq!(mixed["items"][1]["snippet"]["field"], "raw_input");
+    assert_eq!(
+        mixed["items"][1]["matchedGroups"],
+        serde_json::json!([0, 1, 2])
+    );
+    let partial = read(&query, Some("注意力 边界条件\n纠偏率"));
+    assert_eq!(partial["items"][0]["id"], ids.allowed_rec_id);
+    assert_eq!(partial["items"][1]["snippet"]["field"], "raw_input");
+    limited["allowAiClues"] = false.into();
+    limited["allowTextAndNotes"] = false.into();
+    write_external_read_settings(&conn, limited.clone());
+    assert_eq!(read(&query, Some("needle\n注意力"))["total"], 0);
+    limited["enabled"] = false.into();
+    write_external_read_settings(&conn, limited);
+    assert_eq!(run_cli(&root, &query, input).exit_code, 3);
+    drop(conn);
+    std::fs::remove_dir_all(root).unwrap();
+}

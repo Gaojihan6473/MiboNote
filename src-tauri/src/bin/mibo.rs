@@ -44,6 +44,10 @@ const SEARCH_HELP: &str = r#"用法：mibo search [关键词...] [选项]
 在当前已授权的抽屉与草稿范围内搜索记录（废纸篓始终排除），返回轻量元数据与命中依据。
 
 选项：
+  --any                   任一组命中即可。每个参数为一组，组内按空白拆词并全部匹配
+                          示例：mibo search --any "记录 麻烦" "打断"（--stdin 每行一组，最多 16 组）
+  --sort <time|relevance> 默认时间倒序，可选相关性优先
+  --snippets              每条最多返回一处已授权的命中片段（最多 80 字）
   --stdin                 从标准输入读取查询词（避免敏感词留在命令历史）
   --group <范围>           按授权范围筛选：draft（桌上草稿）、unfiled（未分组）或抽屉数字 ID
   --source <来源>          按来源应用或窗口标题筛选（需开启「摘录与来源」权限）
@@ -223,6 +227,7 @@ fn run_cli(raw_args: &[String]) -> Result<(), ExternalReadError> {
         }
         "search" => {
             let mut data_dir = global_data_dir;
+            let mut any = false;
             let mut req = SearchRequest {
                 limit: DEFAULT_SEARCH_LIMIT,
                 ..Default::default()
@@ -239,6 +244,19 @@ fn run_cli(raw_args: &[String]) -> Result<(), ExternalReadError> {
                     "--json" => {}
                     "--stdin" => read_stdin = true,
                     "--starred" => req.starred_only = true,
+                    "--any" => any = true,
+                    "--snippets" => req.snippets = true,
+                    "--sort" => {
+                        req.relevance = match next_value(rest, &mut i, "--sort")? {
+                            "time" => false,
+                            "relevance" => true,
+                            _ => {
+                                return Err(ExternalReadError::InvalidArgs(
+                                    "--sort 仅支持 time 或 relevance".into(),
+                                ))
+                            }
+                        }
+                    }
                     "--group" => {
                         let val = next_value(rest, &mut i, "--group")?;
                         req.bucket = Some(parse_bucket_filter(val)?);
@@ -294,9 +312,14 @@ fn run_cli(raw_args: &[String]) -> Result<(), ExternalReadError> {
                     .read_to_string(&mut stdin_buf)
                     .map_err(|e| ExternalReadError::ReadFailed(format!("读取标准输入失败：{e}")))?;
                 let trimmed = stdin_buf.trim();
-                if !trimmed.is_empty() {
-                    req.query = Some(trimmed.to_string());
+                if any {
+                    positional = trimmed.lines().map(str::to_owned).collect();
+                } else if !trimmed.is_empty() {
+                    positional.push(trimmed.to_string());
                 }
+            }
+            if any {
+                req.alternatives = Some(positional);
             } else if !positional.is_empty() {
                 req.query = Some(positional.join(" "));
             }

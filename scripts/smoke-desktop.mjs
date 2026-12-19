@@ -2701,6 +2701,16 @@ async function run() {
         if (!Array.isArray(searchJson.items) || searchJson.items.length < 1) {
           throw new Error(`CLI search should return authorized draft records: ${searchRes.stdout}`);
         }
+        if (!["search.any", "search.snippets", "search.sort.relevance"].every(
+          feature => statusJson.capabilities?.includes(feature)
+        )) throw new Error("Missing guided search capabilities");
+        const probe = searchJson.items.find(item => item.titlePreview?.trim());
+        if (!probe) throw new Error("Missing authorized search fixture");
+        const term = Array.from(probe.titlePreview.trim().split(/\s+/)[0]).slice(0, 8).join("");
+        const guided = runMiboCli(["search", "--any", "--sort", "relevance", "--snippets", "--json", "--", term, "miboNoMatches1218"]);
+        if (guided.status !== 0 || !JSON.parse(guided.stdout).items.some(
+          item => item.matchedGroups?.includes(0) && item.snippet?.text
+        )) throw new Error("Guided search did not return matching evidence");
         const firstId = String(searchJson.items[0].id);
         const contextRes = runMiboCli(["context", firstId, "--json"]);
         if (contextRes.status !== 0) {

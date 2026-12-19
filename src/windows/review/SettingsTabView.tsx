@@ -352,7 +352,7 @@ interface SettingsTabViewProps {
 export function SettingsTabView({
   initialSection = "general",
   autoExpandVoice = false,
-  appVersion = "0.3.0",
+  appVersion = "0.3.1",
   themeMode,
   settings,
   drawerGroups,
@@ -1714,7 +1714,7 @@ export function SettingsTabView({
                 className="m-0 text-[11.5px] leading-[1.55]"
                 style={{ color: "var(--text-settings-muted)" }}
               >
-                仅支持只读查看，不会修改、删除或标记已读。外部 AI 读取的内容可能会发往对应云端服务，关闭开关并保存即可立即停止访问。
+                仅支持只读查看，不会修改、删除或标记已读。外部 AI 读取的内容可能会发往对应云端服务，关闭并保存后，后续读取会被拒绝，已交付的内容无法收回。
               </p>
             </div>
           </SettingGridRow>
@@ -1877,11 +1877,11 @@ export function SettingsTabView({
                   "当前目录未找到 mibo 命令程序，请通过桌面安装包安装或重新构建。"
                 ) : cliStatus.registeredInPath ? (
                   <span>
-                    已添加到当前用户系统命令（<code className="qb-mono">mibo</code>），点「复制 AI 引导说明」后直接发给本机 AI 助手即可自动配置（新开的终端或 AI 窗口生效）。
+                    已添加到当前用户系统命令（<code className="qb-mono">mibo</code>），请在新开的 AI 窗口发送「复制 AI 引导说明」的内容，让助手验证连接。已接入旧版的用户可再发送一次，启用新版检索策略。
                   </span>
                 ) : (
                   <span>
-                    先点「添加到系统命令」写入当前用户环境，再把「复制 AI 引导说明」直接发给 Antigravity、Claude Code 或 Cursor 即可自动记住并使用。
+                    先点「添加到系统命令」写入当前用户环境，再把引导说明发给支持本机命令的 AI 助手，按提示验证连接。
                   </span>
                 )}
               </div>

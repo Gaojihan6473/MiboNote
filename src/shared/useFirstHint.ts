@@ -1,6 +1,13 @@
 import { useCallback, useLayoutEffect, useState } from "react";
 
-type Hint = "capture" | "screenshot" | "group" | "page" | "star" | "settingsTour";
+type Hint =
+  | "capture"
+  | "screenshot"
+  | "group"
+  | "page"
+  | "star"
+  | "settingsTour"
+  | "workbenchTour";
 const seen = new Set<Hint>();
 
 // 只保存是否展示过。存储不可用时，当前 WebView 内仍然只显示一次。

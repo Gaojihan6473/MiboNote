@@ -64,6 +64,7 @@ import {
   type TagStat,
 } from "./helpers";
 import { QuestionDetailContent } from "./QuestionDetailContent";
+import { WorkbenchTourOverlay } from "./WorkbenchTourOverlay";
 
 interface RecordsTabViewProps {
   drawerRecords: BeaconRecordItem[];
@@ -74,7 +75,6 @@ interface RecordsTabViewProps {
   loading: boolean;
   showLoadingHint: boolean;
   needsApiKey: boolean;
-  escapeTargetName: string;
   composingDraft: boolean;
   onExportRecord: (id: number) => Promise<void>;
   onTrashRecord: (id: number) => Promise<void>;
@@ -88,7 +88,6 @@ interface RecordsTabViewProps {
   onSaveBeaconTags: (id: number, tags: string[], undoInfo?: TagSaveUndoInfo) => Promise<void>;
   onToggleStarBeacon: (id: number, starred: boolean) => Promise<void>;
   onMarkRecordViewed: (id: number) => void;
-  onEscapeRecord: (id: number) => Promise<void>;
   onCopyMarkdown: (text: string) => Promise<void>;
   onQuickCopyCard: (text: string) => Promise<void>;
   onOpenAnchor: (target: string) => Promise<void>;
@@ -118,6 +117,10 @@ interface RecordsTabViewProps {
   onCommitBlankDraft: (rawInput: string, userNote: string) => Promise<void>;
   onGoSettings: () => void;
   onDetailOpenChange?: (open: boolean) => void;
+  tourOpen: boolean;
+  tourStep: number;
+  onChangeTourStep: (nextIndex: number) => void;
+  onCloseTour: (skipped?: boolean) => void;
 }
 
 function renderHighlightedText(
@@ -675,7 +678,6 @@ export function RecordsTabView({
   loading,
   showLoadingHint,
   needsApiKey,
-  escapeTargetName,
   composingDraft,
   onExportRecord,
   onTrashRecord,
@@ -689,7 +691,6 @@ export function RecordsTabView({
   onSaveBeaconTags,
   onToggleStarBeacon,
   onMarkRecordViewed,
-  onEscapeRecord,
   onCopyMarkdown,
   onQuickCopyCard,
   onOpenAnchor,
@@ -711,6 +712,10 @@ export function RecordsTabView({
   onCommitBlankDraft,
   onGoSettings,
   onDetailOpenChange,
+  tourOpen,
+  tourStep,
+  onChangeTourStep,
+  onCloseTour,
 }: RecordsTabViewProps) {
   const [inTrash, setInTrash] = useState(false);
   const [trashQuery, setTrashQuery] = useState("");
@@ -755,6 +760,7 @@ export function RecordsTabView({
     return () => media.removeEventListener("change", onChange);
   }, []);
 
+  const workbenchRef = useRef<HTMLDivElement | null>(null);
   const searchBoxContainerRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const trashSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -1102,6 +1108,16 @@ export function RecordsTabView({
     () => (starOnly ? baseVisibleRecords.filter((rec) => rec.starredAt !== null) : baseVisibleRecords),
     [baseVisibleRecords, starOnly],
   );
+
+  // 导览开启时确保回到活跃工作台并收起干扰浮层，便于精准高亮草稿、抽屉与搜索框
+  useEffect(() => {
+    if (!tourOpen) return;
+    setInTrash(false);
+    setConfirmEmptyTrash(false);
+    setTrashDetailId(null);
+    setDetailRecordId(null);
+    setTagSuggestOpen(false);
+  }, [tourOpen]);
 
   const [showGroupHint, dismissGroupHint] = useFirstHint(
     "group",
@@ -1555,6 +1571,7 @@ export function RecordsTabView({
 
   return (
     <div
+      ref={workbenchRef}
       data-drawer-workbench="true"
       className="qb-drawer-dot-grid relative flex h-full overflow-hidden"
     >
@@ -2073,6 +2090,7 @@ export function RecordsTabView({
           <div className="mb-4 flex shrink-0 items-center gap-2">
             <div ref={searchBoxContainerRef} className="relative min-w-0 flex-1">
               <div
+                data-workbench-tour-target="search"
                 className={`qb-search-box flex min-h-[38px] min-w-0 flex-wrap items-center gap-1.5 rounded-[9px] px-3 py-1.5 ${
                   searchFlashing ? "qb-search-flash" : ""
                 }`}
@@ -2436,14 +2454,14 @@ export function RecordsTabView({
                     className="truncate text-[11.5px] leading-[18px]"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    14 天未动自然沉降至抽屉
+                    14 天未编辑自动归入未分组
                   </span>
                 </>
               )}
             </div>
 
             <div className="flex shrink-0 items-center gap-0.5">
-              {showGroupHint && !isSelecting && (
+              {showGroupHint && !tourOpen && !isSelecting && (
                 <button
                   type="button"
                   className="qb-hint qb-hint-group mr-1"
@@ -2546,7 +2564,7 @@ export function RecordsTabView({
                   : activeGroup
                     ? "从「草稿」「未分组」或其他分组把卡片拖到右侧这个纸叠上即可收入。"
                     : activeBucket === "unfiled"
-                      ? "草稿中 14 天未动的记录会自动静默沉降到这里，也可以直接拖卡收入。"
+                      ? "草稿中 14 天未编辑的记录会自动归入这里，也可以直接拖卡收入。"
                       : "点击右侧抽屉继续回看，或点上方「+ 写草稿」记下一条。"}
               </p>
             </div>
@@ -3200,7 +3218,6 @@ export function RecordsTabView({
           availableTags={availableTags}
           activeTags={selectedTags}
           needsApiKey={needsApiKey}
-          escapeTargetName={escapeTargetName}
           canPrev={detailIndexInVisible > 0}
           canNext={
             detailIndexInVisible >= 0 && detailIndexInVisible < visibleRecords.length - 1
@@ -3227,7 +3244,6 @@ export function RecordsTabView({
           onSaveUserNote={onSaveUserNote}
           onSaveBeaconTags={onSaveBeaconTags}
           onToggleStar={(starred) => onToggleStarBeacon(detailRecord.id, starred)}
-          onEscapeRecord={onEscapeRecord}
           onCopyMarkdown={onCopyMarkdown}
           onOpenAnchor={onOpenAnchor}
           onClickTag={toggleSelectedTag}
@@ -3243,6 +3259,16 @@ export function RecordsTabView({
             await onCommitBlankDraft(raw, note);
             setActiveBucket("draft");
           }}
+        />
+      )}
+
+      {/* 主面板首次 4 步原位指引 */}
+      {tourOpen && !inTrash && !composingDraft && !detailRecord && (
+        <WorkbenchTourOverlay
+          hostRef={workbenchRef}
+          stepIndex={tourStep}
+          onChangeStep={onChangeTourStep}
+          onClose={onCloseTour}
         />
       )}
     </div>

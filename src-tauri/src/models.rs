@@ -409,7 +409,6 @@ pub struct AppSettings {
     pub daily_ai_limit: u32,
     pub export_dir: String,
     pub export_mode: ExportMode,
-    pub escape_target_url: String,
     pub privacy_blacklist_apps: Vec<String>,
     pub privacy_blacklist_titles: Vec<String>,
     pub capture_paused: bool,
@@ -454,7 +453,6 @@ impl AppSettings {
             daily_ai_limit: default_daily_ai_limit(),
             export_dir,
             export_mode: ExportMode::SingleFile,
-            escape_target_url: "https://chatgpt.com/?q={encoded_prompt}".to_string(),
             privacy_blacklist_apps: vec![
                 "1password.exe".to_string(),
                 "bitwarden.exe".to_string(),
@@ -528,12 +526,9 @@ pub struct TelemetrySummary {
     pub failed_count: usize,
     pub exported_count: usize,
     pub archived_count: usize,
-    pub escalated_count: usize,
     pub avg_capture_duration_ms: u64,
     pub p95_open_latency_ms: u64,
     pub l1_capture_rate_pct: f64,
-    pub escape_rate_pct: f64,
-    pub escape_rate_alert: bool,
     pub context_drift_rate_pct: f64,
     pub export_conversion_rate_pct: f64,
     pub total_tokens: i64,
@@ -575,13 +570,6 @@ impl ReviewTab {
             Self::SettingsVoice => "settings_voice",
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct EscapeResult {
-    pub used_url_param: bool,
-    pub target_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -16,7 +16,6 @@ import type {
   DrawerGroupItem,
   DrawerGroupPalette,
   EdgeStatePayload,
-  EscapeResult,
   ExportResult,
   LlmTestResult,
   ReviewCardItem,
@@ -63,8 +62,6 @@ export const ipc = {
   submitBeacon: (rawInput: string, captureDurationMs: number): Promise<void> =>
     invoke<void>("submit_beacon", { rawInput, captureDurationMs }),
 
-  escapeToAi: (rawInput: string, captureDurationMs: number): Promise<EscapeResult> =>
-    invoke<EscapeResult>("escape_to_ai", { rawInput, captureDurationMs }),
 
   cancelCapture: (): Promise<void> => invoke<void>("cancel_capture"),
 
@@ -236,8 +233,6 @@ export const ipc = {
   undoDeleteBeacon: (beaconId: number): Promise<void> =>
     invoke<void>("undo_delete_beacon", { beaconId }),
 
-  escapeRecordToAi: (beaconId: number): Promise<EscapeResult> =>
-    invoke<EscapeResult>("escape_record_to_ai", { beaconId }),
 
   openExternalAnchor: (target: string): Promise<void> =>
     invoke<void>("open_external_anchor", { target }),

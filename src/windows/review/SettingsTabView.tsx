@@ -9,6 +9,7 @@ import {
   FolderOpen,
   Keyboard,
   Loader2,
+  PanelRight,
   Plus,
   RefreshCw,
   Settings as SettingsIcon,
@@ -37,7 +38,6 @@ import type {
   VoiceCredentialStatus,
 } from "../../shared/types";
 import {
-  ESCAPE_TARGET_PRESETS,
   findLlmPreset,
   isLocalLlmUrl,
   LLM_ACCESS_ROUTES,
@@ -91,7 +91,7 @@ const REVEAL_MODES: { value: RevealMode; label: string; hint: string }[] = [
   {
     value: "immediate",
     label: "随时提醒",
-    hint: "每条整理好后，右侧小块立刻亮灯提醒",
+    hint: "每条草稿整理好后立即亮灯",
   },
 ];
 
@@ -155,10 +155,9 @@ const SHORTCUT_GROUPS: { title: string; desc: string; items: ShortcutEntry[] }[]
   },
   {
     title: "记录框内",
-    desc: "快速记下，或打开外部 AI",
+    desc: "快速记下想法",
     items: [
       { label: "保存并回到原窗口", hint: "带选区或截图可直接回车", keys: ["Enter"] },
-      { label: "打开外部 AI", hint: "复制提问文字并打开网页，截图需另行添加", keys: ["Shift", "Enter"], joiner: "+" },
       { label: "附带或取消当前画面", keys: ["Alt", "S"], joiner: "+" },
       { label: "去掉附带的文字和来源", hint: "仅保留纯文字", keys: ["Alt", "X"], joiner: "+" },
       { label: "开始或停止语音输入", keys: ["Alt", "V"], joiner: "+" },
@@ -213,7 +212,7 @@ const SECTION_META: Record<
   },
   ai: {
     title: "AI 与语音",
-    desc: "配置用于后台整理的 AI 模型、直接问 AI 网页以及语音输入",
+    desc: "配置用于后台整理的 AI 模型和语音输入",
   },
   export: {
     title: "笔记导出",
@@ -322,6 +321,7 @@ interface SettingsTabViewProps {
   telemetry: TelemetrySummary | null;
   showLoadingHint: boolean;
   onClose: () => void;
+  onReplayWorkbenchTour: () => void;
   onChangeTheme: (nextTheme: ThemeMode) => Promise<void>;
   onSaveAll: (
     nextSettings: AppSettings,
@@ -361,6 +361,7 @@ export function SettingsTabView({
   telemetry,
   showLoadingHint,
   onClose,
+  onReplayWorkbenchTour,
   onChangeTheme,
   onSaveAll,
   onDeleteApiKey,
@@ -385,7 +386,6 @@ export function SettingsTabView({
   const [voiceApiSecretInput, setVoiceApiSecretInput] = useState("");
   const [blacklistAppsText, setBlacklistAppsText] = useState("");
   const [blacklistTitlesText, setBlacklistTitlesText] = useState("");
-  const [customEscapeOpen, setCustomEscapeOpen] = useState(false);
 
   const [manualLlmExpanded, setManualLlmExpanded] = useState(false);
   const [voiceExpanded, setVoiceExpanded] = useState(Boolean(autoExpandVoice));
@@ -410,7 +410,9 @@ export function SettingsTabView({
     { explicitDismissOnly: true },
   );
   const [manualTourOpen, setManualTourOpen] = useState(false);
+  const [tourMenuOpen, setTourMenuOpen] = useState(false);
   const [tourStep, setTourStep] = useState(0);
+  const tourMenuWrapRef = useRef<HTMLDivElement | null>(null);
   const tourOpen = showFirstTour || manualTourOpen;
 
   const handleCloseTour = useCallback(() => {
@@ -418,22 +420,51 @@ export function SettingsTabView({
     setManualTourOpen(false);
   }, [dismissFirstTour]);
 
-  const handleOpenTourManually = useCallback(() => {
+  const handleToggleTourMenu = useCallback(() => {
     if (tourOpen) {
       handleCloseTour();
       return;
     }
-    setTourStep(0);
-    setManualTourOpen(true);
+    setTourMenuOpen((prev) => !prev);
   }, [handleCloseTour, tourOpen]);
 
-  // 设置弹窗唯一键盘入口：导览开启时优先响应 Esc / 左右翻页，否则 Esc 关闭设置
+  const handleChangeTourStep = useCallback((nextIndex: number) => {
+    const clamped = Math.max(0, Math.min(SETTINGS_TOUR_STEPS.length - 1, nextIndex));
+    setTourStep(clamped);
+    setSection(SETTINGS_TOUR_STEPS[clamped].section);
+  }, []);
+
+  const handleStartSettingsTour = useCallback(() => {
+    setTourMenuOpen(false);
+    handleChangeTourStep(0);
+    setManualTourOpen(true);
+  }, [handleChangeTourStep]);
+
+  const handleStartWorkbenchTour = useCallback(() => {
+    setTourMenuOpen(false);
+    onReplayWorkbenchTour();
+  }, [onReplayWorkbenchTour]);
+
+  useEffect(() => {
+    if (!tourMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (target && tourMenuWrapRef.current?.contains(target)) return;
+      setTourMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [tourMenuOpen]);
+
+  // 设置弹窗唯一键盘入口：菜单与导览开启时优先响应 Esc / 左右翻页，否则 Esc 关闭设置
   useEffect(() => {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") {
         e.preventDefault();
-        if (tourOpen) {
+        if (tourMenuOpen) {
+          setTourMenuOpen(false);
+        } else if (tourOpen) {
           handleCloseTour();
         } else {
           onClose();
@@ -441,23 +472,23 @@ export function SettingsTabView({
         return;
       }
       if (!tourOpen) return;
-      if (e.key === "ArrowRight") {
+      if (e.key === "ArrowRight" || e.key === "Enter") {
         e.preventDefault();
         if (tourStep >= SETTINGS_TOUR_STEPS.length - 1) {
           handleCloseTour();
         } else {
-          setTourStep((prev) => prev + 1);
+          handleChangeTourStep(tourStep + 1);
         }
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
         if (tourStep > 0) {
-          setTourStep((prev) => prev - 1);
+          handleChangeTourStep(tourStep - 1);
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleCloseTour, onClose, tourOpen, tourStep]);
+  }, [handleChangeTourStep, handleCloseTour, onClose, tourMenuOpen, tourOpen, tourStep]);
 
   const initializedRef = useRef(false);
 
@@ -485,13 +516,14 @@ export function SettingsTabView({
     setVoiceApiSecretInput("");
     setBlacklistAppsText(source.privacyBlacklistApps.join(", "));
     setBlacklistTitlesText(source.privacyBlacklistTitles.join(", "));
-    const matchesPreset = ESCAPE_TARGET_PRESETS.some((p) => p.url === source.escapeTargetUrl);
-    setCustomEscapeOpen(!matchesPreset);
     setTestResult(null);
     setVoiceTestResult(null);
   }, []);
 
+  const prevInitialSectionRef = useRef(initialSection);
   useEffect(() => {
+    if (prevInitialSectionRef.current === initialSection) return;
+    prevInitialSectionRef.current = initialSection;
     setSection(initialSection);
   }, [initialSection]);
 
@@ -572,7 +604,6 @@ export function SettingsTabView({
       draft.llmModel.trim() !== settings.llmModel.trim() ||
       (draft.aiGenerateMode ?? "auto") !== (settings.aiGenerateMode ?? "auto") ||
       (draft.dailyAiLimit ?? 50) !== (settings.dailyAiLimit ?? 50) ||
-      draft.escapeTargetUrl.trim() !== settings.escapeTargetUrl.trim() ||
       (draft.voiceAppId ?? "").trim() !== (settings.voiceAppId ?? "").trim() ||
       draft.exportDir.trim() !== settings.exportDir.trim() ||
       draft.exportMode !== settings.exportMode ||
@@ -600,7 +631,6 @@ export function SettingsTabView({
         llmModel: draft.llmModel.trim(),
         voiceAppId: (draft.voiceAppId ?? "").trim(),
         exportDir: draft.exportDir.trim(),
-        escapeTargetUrl: draft.escapeTargetUrl.trim(),
         privacyBlacklistApps: parseCommaList(blacklistAppsText),
         privacyBlacklistTitles: parseCommaList(blacklistTitlesText),
         externalRead: normalizeExternalRead(draft.externalRead),
@@ -818,12 +848,12 @@ export function SettingsTabView({
 
           <SettingGridRow
             title="提醒时间"
-            desc="决定新草稿进入后右侧小块何时亮微光（点开查看具体草稿后自动熄灯）"
+            desc="屏幕右侧的信标亮起后，打开对应草稿即可熄灯。"
             align="ctrl"
             tourTarget="reminder"
           >
             <div className="space-y-3">
-              <div className="qb-seg w-full grid-cols-3" role="radiogroup" aria-label="提醒时间">
+              <div className={`qb-seg w-full grid-cols-3 ${tourOpen && SETTINGS_TOUR_STEPS[tourStep]?.id === "general" ? "relative z-41" : ""}`} role="radiogroup" aria-label="提醒时间">
                 {REVEAL_MODES.map((m) => {
                   const active = revealMode === m.value;
                   return (
@@ -1283,65 +1313,6 @@ export function SettingsTabView({
           </SettingGridRow>
 
           <SettingGridRow
-            title="直接问 AI"
-            desc="想立刻得到答案时，按 Shift+Enter 带上内容打开此网页"
-            align="ctrl"
-          >
-            <div className="space-y-2.5">
-              <div className="grid grid-cols-3 gap-2">
-                {ESCAPE_TARGET_PRESETS.map((preset) => {
-                  const active = !customEscapeOpen && draft.escapeTargetUrl === preset.url;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => {
-                        setCustomEscapeOpen(false);
-                        setDraft({ ...draft, escapeTargetUrl: preset.url });
-                      }}
-                      className="h-[32px] cursor-pointer rounded-[7px] text-[12px] font-medium qb-transition"
-                      style={{
-                        backgroundColor: active
-                          ? "var(--btn-send-bg)"
-                          : "var(--bg-elevated)",
-                        color: active ? "var(--btn-send-fg)" : "var(--text-secondary)",
-                        border: `1px solid ${active ? "var(--btn-send-bg)" : "var(--border-input)"}`,
-                      }}
-                    >
-                      {preset.name}
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => setCustomEscapeOpen(true)}
-                  className="h-[32px] cursor-pointer rounded-[7px] text-[12px] font-medium qb-transition"
-                  style={{
-                    backgroundColor: customEscapeOpen
-                      ? "var(--btn-send-bg)"
-                      : "var(--bg-elevated)",
-                    color: customEscapeOpen ? "var(--btn-send-fg)" : "var(--text-secondary)",
-                    border: `1px solid ${customEscapeOpen ? "var(--btn-send-bg)" : "var(--border-input)"}`,
-                  }}
-                >
-                  其他网站
-                </button>
-              </div>
-
-              {customEscapeOpen && (
-                <input
-                  type="text"
-                  aria-label="自定义问 AI 网址"
-                  value={draft.escapeTargetUrl}
-                  onChange={(e) => setDraft({ ...draft, escapeTargetUrl: e.target.value })}
-                  placeholder="输入网址（支持 URL 传参可用 {encoded_prompt} 占位）"
-                  className="qb-ctrl qb-mono w-full px-3 text-[11.5px] select-text"
-                />
-              )}
-            </div>
-          </SettingGridRow>
-
-          <SettingGridRow
             title="语音输入"
             desc="可选 · 填好科大讯飞密钥后，按 Alt+V 可说话转文字"
             isLast
@@ -1498,11 +1469,12 @@ export function SettingsTabView({
 
     if (section === "export") {
       return (
-        <div data-tour-target="export-all">
+        <>
           <SettingGridRow
             title="保存位置"
             desc="点「导出」后写入此文件夹，可直接选 Obsidian 笔记库"
             align="ctrl"
+            tourTarget="export-dir"
           >
             <div className="flex items-center gap-2">
               <input
@@ -1563,7 +1535,7 @@ export function SettingsTabView({
               })}
             </div>
           </SettingGridRow>
-        </div>
+        </>
       );
     }
 
@@ -2127,21 +2099,6 @@ export function SettingsTabView({
                 </div>
                 <div>
                   <div className="text-[11px]" style={{ color: "var(--text-settings-muted)" }}>
-                    直接问 AI 比例
-                  </div>
-                  <div
-                    className="qb-mono mt-0.5 text-[14px] font-semibold"
-                    style={{
-                      color: telemetry.escapeRateAlert
-                        ? "var(--accent-challenge)"
-                        : "var(--text-primary)",
-                    }}
-                  >
-                    {telemetry.escapeRatePct}%
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px]" style={{ color: "var(--text-settings-muted)" }}>
                     AI 理解有误率
                   </div>
                   <div className="qb-mono mt-0.5 text-[14px] font-semibold">
@@ -2175,7 +2132,9 @@ export function SettingsTabView({
       }}
       onClick={(e) => {
         if (e.target === e.currentTarget) {
-          if (tourOpen) {
+          if (tourMenuOpen) {
+            setTourMenuOpen(false);
+          } else if (tourOpen) {
             handleCloseTour();
           } else {
             onClose();
@@ -2204,7 +2163,7 @@ export function SettingsTabView({
           }}
         >
           <div className="space-y-6">
-            <div className="flex items-center justify-between pl-2.5 pr-0.5">
+            <div ref={tourMenuWrapRef} className="relative flex items-center justify-between pl-2.5 pr-0.5">
               <div className="flex items-center gap-2">
                 <span style={{ color: "var(--accent-beacon)" }}>
                   <SettingsIcon size={14} />
@@ -2218,19 +2177,69 @@ export function SettingsTabView({
               </div>
               <button
                 type="button"
-                title="设置导览"
-                aria-label="设置导览"
-                aria-pressed={tourOpen}
+                title="使用指引"
+                aria-label="使用指引"
+                aria-haspopup="menu"
+                aria-expanded={tourMenuOpen}
+                aria-pressed={tourOpen || tourMenuOpen}
                 data-settings-tour-trigger="true"
-                onClick={handleOpenTourManually}
-                className="qb-icon-btn h-[26px] w-[26px]"
+                onClick={handleToggleTourMenu}
+                className="qb-icon-btn h-[24px] w-[24px]"
                 style={{
-                  backgroundColor: tourOpen ? "var(--accent-beacon-bg)" : "transparent",
-                  color: tourOpen ? "var(--accent-beacon)" : "var(--text-settings-muted)",
+                  backgroundColor: tourOpen || tourMenuOpen ? "var(--accent-beacon-soft)" : "transparent",
+                  color: tourOpen || tourMenuOpen ? "var(--accent-beacon)" : "var(--text-settings-muted)",
                 }}
               >
-                <CircleHelp size={14} strokeWidth={1.75} />
+                <CircleHelp size={13.5} strokeWidth={1.65} />
               </button>
+
+              {tourMenuOpen && !tourOpen && (
+                <div
+                  role="menu"
+                  aria-label="使用指引"
+                  data-settings-tour-menu="true"
+                  className="qb-tour-menu absolute left-[130px] top-[30px] z-50 w-[144px] rounded-[9px] p-1"
+                >
+                  <div
+                    className="px-2 pt-1 pb-1 text-[10.5px] font-normal tracking-wide"
+                    style={{ color: "var(--text-faint)" }}
+                  >
+                    使用指引
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-tour-menu-workbench="true"
+                    onClick={handleStartWorkbenchTour}
+                    className="qb-tour-menu-item flex w-full cursor-pointer items-center justify-between rounded-[6px] border-0 bg-transparent px-2 py-[6px] text-left"
+                  >
+                    <span
+                      className="flex items-center gap-2 text-[12px] font-normal"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <PanelRight className="qb-tour-menu-icon shrink-0" size={12.5} strokeWidth={1.55} />
+                      <span>主面板</span>
+                    </span>
+                    <ChevronRight className="qb-tour-menu-chevron shrink-0" size={11} strokeWidth={2} />
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-tour-menu-settings="true"
+                    onClick={handleStartSettingsTour}
+                    className="qb-tour-menu-item mt-0.5 flex w-full cursor-pointer items-center justify-between rounded-[6px] border-0 bg-transparent px-2 py-[6px] text-left"
+                  >
+                    <span
+                      className="flex items-center gap-2 text-[12px] font-normal"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <SettingsIcon className="qb-tour-menu-icon shrink-0" size={12.5} strokeWidth={1.55} />
+                      <span>设置页</span>
+                    </span>
+                    <ChevronRight className="qb-tour-menu-chevron shrink-0" size={11} strokeWidth={2} />
+                  </button>
+                </div>
+              )}
             </div>
 
             <nav className="space-y-5" aria-label="设置分组">
@@ -2338,7 +2347,7 @@ export function SettingsTabView({
           <div
             ref={scrollRef}
             key={section}
-            className={`qb-scroll flex-1 overflow-y-auto px-8 py-1 [scrollbar-gutter:stable] ${tourOpen ? "pb-[290px]" : "pb-16"}`}
+            className={`qb-scroll flex-1 overflow-y-auto px-8 py-1 [scrollbar-gutter:stable] ${tourOpen ? "pb-[290px] [&_[data-tour-target=reminder]]:min-h-[168px]" : "pb-16"}`}
           >
             {renderRightContent()}
           </div>
@@ -2392,7 +2401,7 @@ export function SettingsTabView({
             scrollRef={scrollRef}
             currentSection={section}
             stepIndex={tourStep}
-            onChangeStep={setTourStep}
+            onChangeStep={handleChangeTourStep}
             onSyncSection={setSection}
             onClose={handleCloseTour}
           />

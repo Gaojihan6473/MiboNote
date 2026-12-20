@@ -178,7 +178,6 @@ export interface AppSettings {
   dailyAiLimit: number;
   exportDir: string;
   exportMode: ExportMode;
-  escapeTargetUrl: string;
   privacyBlacklistApps: string[];
   privacyBlacklistTitles: string[];
   capturePaused: boolean;
@@ -227,12 +226,9 @@ export interface TelemetrySummary {
   failedCount: number;
   exportedCount: number;
   archivedCount: number;
-  escalatedCount: number;
   avgCaptureDurationMs: number;
   p95OpenLatencyMs: number;
   l1CaptureRatePct: number;
-  escapeRatePct: number;
-  escapeRateAlert: boolean;
   contextDriftRatePct: number;
   exportConversionRatePct: number;
   totalTokens: number;
@@ -240,11 +236,6 @@ export interface TelemetrySummary {
 
 export type DiscardReason = "low_value" | "context_drift";
 export type ReviewTab = "review" | "records" | "telemetry" | "settings" | "settings_voice";
-
-export interface EscapeResult {
-  usedUrlParam: boolean;
-  targetUrl: string;
-}
 
 export interface ExportResult {
   filePath: string;

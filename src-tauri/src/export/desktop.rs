@@ -1,64 +1,24 @@
-use crate::llm::prompts::build_capture_prompt;
-use crate::models::{classify_input_mode, EscapeResult};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
-pub enum EscapeError {
+pub enum DesktopError {
     #[error("Clipboard write failed: {0}")]
     Clipboard(String),
     #[error("Failed to open external target: {0}")]
     Launch(String),
 }
 
-pub fn launch_escape_hatch(
-    raw_input: &str,
-    selection: Option<&str>,
-    template_url: &str,
-) -> Result<EscapeResult, EscapeError> {
-    let prompt = build_capture_prompt(raw_input, classify_input_mode(raw_input), selection);
-    write_clipboard_unicode(&prompt)?;
-
-    let encoded = urlencoding::encode(&prompt);
-    let template = template_url.trim();
-    let base_fallback = if template.is_empty() {
-        "https://chatgpt.com/".to_string()
-    } else if let Some(idx) = template.find('?') {
-        template[..idx].to_string()
-    } else {
-        template.to_string()
-    };
-
-    let (target_url, used_url_param) = if template.contains("{encoded_prompt}") {
-        let candidate = template.replace("{encoded_prompt}", &encoded);
-        if candidate.len() <= 2000 {
-            (candidate, true)
-        } else {
-            (base_fallback, false)
-        }
-    } else if !template.is_empty() {
-        (template.to_string(), false)
-    } else {
-        (base_fallback, false)
-    };
-
-    open_external_url(&target_url)?;
-    Ok(EscapeResult {
-        used_url_param,
-        target_url,
-    })
-}
-
 /// 安全打开外部链接（仅放行 http/https）或已存在的本地文件/目录路径。
-pub fn open_external_target(target: &str) -> Result<(), EscapeError> {
+pub fn open_external_target(target: &str) -> Result<(), DesktopError> {
     let trimmed = target.trim();
     if trimmed.is_empty() {
-        return Err(EscapeError::Launch("目标地址为空".to_string()));
+        return Err(DesktopError::Launch("目标地址为空".to_string()));
     }
     let lower = trimmed.to_ascii_lowercase();
     let is_http = lower.starts_with("http://") || lower.starts_with("https://");
     let is_existing_path = std::path::Path::new(trimmed).exists();
     if !is_http && !is_existing_path {
-        return Err(EscapeError::Launch(
+        return Err(DesktopError::Launch(
             "仅支持打开 http(s) 链接或已存在的本地路径".to_string(),
         ));
     }
@@ -66,7 +26,7 @@ pub fn open_external_target(target: &str) -> Result<(), EscapeError> {
 }
 
 #[cfg(windows)]
-pub fn write_clipboard_unicode(text: &str) -> Result<(), EscapeError> {
+pub fn write_clipboard_unicode(text: &str) -> Result<(), DesktopError> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
@@ -81,7 +41,7 @@ pub fn write_clipboard_unicode(text: &str) -> Result<(), EscapeError> {
 
     unsafe {
         if OpenClipboard(HWND::default()).is_err() {
-            return Err(EscapeError::Clipboard("OpenClipboard failed".to_string()));
+            return Err(DesktopError::Clipboard("OpenClipboard failed".to_string()));
         }
 
         struct ClipboardGuard;
@@ -95,14 +55,14 @@ pub fn write_clipboard_unicode(text: &str) -> Result<(), EscapeError> {
         let _guard = ClipboardGuard;
 
         if EmptyClipboard().is_err() {
-            return Err(EscapeError::Clipboard("EmptyClipboard failed".to_string()));
+            return Err(DesktopError::Clipboard("EmptyClipboard failed".to_string()));
         }
 
         let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len)
-            .map_err(|e| EscapeError::Clipboard(e.to_string()))?;
+            .map_err(|e| DesktopError::Clipboard(e.to_string()))?;
         let ptr = GlobalLock(hmem) as *mut u16;
         if ptr.is_null() {
-            return Err(EscapeError::Clipboard(
+            return Err(DesktopError::Clipboard(
                 "GlobalLock returned null".to_string(),
             ));
         }
@@ -111,19 +71,19 @@ pub fn write_clipboard_unicode(text: &str) -> Result<(), EscapeError> {
 
         let handle = windows::Win32::Foundation::HANDLE(hmem.0);
         SetClipboardData(CF_UNICODETEXT_U32, handle)
-            .map_err(|e| EscapeError::Clipboard(e.to_string()))?;
+            .map_err(|e| DesktopError::Clipboard(e.to_string()))?;
     }
 
     Ok(())
 }
 
 #[cfg(not(windows))]
-pub fn write_clipboard_unicode(_text: &str) -> Result<(), EscapeError> {
+pub fn write_clipboard_unicode(_text: &str) -> Result<(), DesktopError> {
     Ok(())
 }
 
 #[cfg(windows)]
-fn open_external_url(url: &str) -> Result<(), EscapeError> {
+fn open_external_url(url: &str) -> Result<(), DesktopError> {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::ShellExecuteW;
@@ -143,7 +103,7 @@ fn open_external_url(url: &str) -> Result<(), EscapeError> {
         )
     };
     if (res.0 as isize) <= 32 {
-        return Err(EscapeError::Launch(format!(
+        return Err(DesktopError::Launch(format!(
             "ShellExecuteW returned code {}",
             res.0 as isize
         )));
@@ -152,6 +112,6 @@ fn open_external_url(url: &str) -> Result<(), EscapeError> {
 }
 
 #[cfg(not(windows))]
-fn open_external_url(_url: &str) -> Result<(), EscapeError> {
+fn open_external_url(_url: &str) -> Result<(), DesktopError> {
     Ok(())
 }

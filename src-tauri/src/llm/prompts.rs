@@ -91,6 +91,7 @@ pub fn build_user_prompt(
     prompt
 }
 
+#[cfg(test)]
 pub(crate) fn build_capture_prompt(
     raw_input: &str,
     input_mode: &str,

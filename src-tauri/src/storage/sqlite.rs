@@ -1332,6 +1332,7 @@ impl Database {
         Ok((removed, images))
     }
 
+    #[cfg(test)]
     pub fn get_record_by_id(&self, beacon_id: i64) -> Result<BeaconRecordItem, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         let item = conn
@@ -2223,11 +2224,6 @@ impl Database {
             [],
             |r| r.get(0),
         )?;
-        let escalated_count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM beacons WHERE status = 'escalated'",
-            [],
-            |r| r.get(0),
-        )?;
         let l1_count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM beacons WHERE context_source = 'L1_selection' AND status != 'trashed'",
             [],
@@ -2247,7 +2243,7 @@ impl Database {
         let avg_capture: f64 = conn.query_row(
             "SELECT COALESCE(AVG(duration_ms), 0.0)
              FROM telemetry_events
-             WHERE event_name IN ('capture_done', 'capture_escape') AND duration_ms IS NOT NULL",
+             WHERE event_name = 'capture_done' AND duration_ms IS NOT NULL",
             [],
             |r| r.get(0),
         )?;
@@ -2277,11 +2273,6 @@ impl Database {
         } else {
             0.0
         };
-        let escape_rate_pct = if total > 0.0 {
-            round1((escalated_count as f64 / total) * 100.0)
-        } else {
-            0.0
-        };
         let reviewed_total = (exported_count + archived_count) as f64;
         let context_drift_rate_pct = if reviewed_total > 0.0 {
             round1((drift_count as f64 / reviewed_total) * 100.0)
@@ -2302,12 +2293,9 @@ impl Database {
             failed_count: failed_count.max(0) as usize,
             exported_count: exported_count.max(0) as usize,
             archived_count: archived_count.max(0) as usize,
-            escalated_count: escalated_count.max(0) as usize,
             avg_capture_duration_ms: avg_capture.round().max(0.0) as u64,
             p95_open_latency_ms,
             l1_capture_rate_pct,
-            escape_rate_pct,
-            escape_rate_alert: escape_rate_pct > 30.0,
             context_drift_rate_pct,
             export_conversion_rate_pct,
             total_tokens,
@@ -2731,15 +2719,14 @@ mod tests {
     }
 
     #[test]
-    fn telemetry_escape_rate_alert_triggers_above_30_pct() {
+    fn telemetry_includes_legacy_escalated_records() {
         let db = Database::open_in_memory("C:\\tmp\\qb".to_string()).expect("open db");
         let ctx = CaptureSessionContext::default();
         db.insert_beacon("q1", &ctx, "queued").expect("q1");
         db.insert_beacon("q2", &ctx, "escalated").expect("q2");
 
         let summary = db.get_telemetry_summary().expect("summary");
-        assert_eq!(summary.escape_rate_pct, 50.0);
-        assert!(summary.escape_rate_alert);
+        assert_eq!(summary.total_captured, 2);
     }
 
     #[test]

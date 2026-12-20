@@ -32,7 +32,6 @@ interface DrawerDetailModalProps {
   availableTags: TagStat[];
   activeTags: string[];
   needsApiKey: boolean;
-  escapeTargetName: string;
   canPrev: boolean;
   canNext: boolean;
   onPrev: () => void;
@@ -46,7 +45,6 @@ interface DrawerDetailModalProps {
   onSaveUserNote: (id: number, note: string) => Promise<void>;
   onSaveBeaconTags: (id: number, tags: string[], undoInfo?: TagSaveUndoInfo) => Promise<void>;
   onToggleStar: (starred: boolean) => Promise<void>;
-  onEscapeRecord: (id: number) => Promise<void>;
   onCopyMarkdown: (text: string) => Promise<void>;
   onOpenAnchor: (target: string) => Promise<void>;
   onClickTag: (tag: string) => void;
@@ -58,7 +56,6 @@ export function DrawerDetailModal({
   availableTags,
   activeTags,
   needsApiKey,
-  escapeTargetName,
   canPrev,
   canNext,
   onPrev,
@@ -72,7 +69,6 @@ export function DrawerDetailModal({
   onSaveUserNote,
   onSaveBeaconTags,
   onToggleStar,
-  onEscapeRecord,
   onCopyMarkdown,
   onOpenAnchor,
   onClickTag,
@@ -404,8 +400,6 @@ export function DrawerDetailModal({
               onHeightChange={setDrawerInset}
               onRequestClose={() => setModulesExpanded(false)}
               onReanalyzeWithHint={(hint) => onReanalyzeWithHint(record.id, hint)}
-              onEscapeToAi={() => void runAction(() => onEscapeRecord(record.id))}
-              escapeTargetName={escapeTargetName}
             />
           )}
         </div>

@@ -1,5 +1,5 @@
 import { Check, Pencil, Plus, Trash2, X } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import type { BeaconRecordItem, DrawerGroupItem } from "../../shared/types";
 import {
@@ -196,8 +196,29 @@ export function DrawerGroupRail({
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [reorderPreview, setReorderPreview] = useState<BucketReorderPreview | null>(null);
   const [reorderReleasePoint, setReorderReleasePoint] = useState<{ x: number; y: number } | null>(null);
+  const [hasBottomFade, setHasBottomFade] = useState(false);
+  const railScrollRef = useRef<HTMLDivElement | null>(null);
+  const railContentRef = useRef<HTMLDivElement | null>(null);
   const drawerListRef = useRef<HTMLDivElement | null>(null);
   const reorderSessionRef = useRef<BucketReorderSession | null>(null);
+
+  const syncBottomFade = useCallback(() => {
+    const el = railScrollRef.current;
+    if (!el) return;
+    const next = el.scrollHeight - el.clientHeight - el.scrollTop > 2;
+    setHasBottomFade((prev) => (prev === next ? prev : next));
+  }, []);
+
+  useEffect(() => {
+    const scrollEl = railScrollRef.current;
+    const contentEl = railContentRef.current;
+    if (!scrollEl || !contentEl) return;
+    syncBottomFade();
+    const observer = new ResizeObserver(syncBottomFade);
+    observer.observe(scrollEl);
+    observer.observe(contentEl);
+    return () => observer.disconnect();
+  }, [syncBottomFade]);
 
   const commitRename = async (group: DrawerGroupItem, nextName: string) => {
     const trimmed = nextName.trim();
@@ -395,12 +416,15 @@ export function DrawerGroupRail({
       data-drawer-rail="true"
       className="qb-drawer-rail flex shrink-0 flex-col overflow-hidden"
     >
-      {/* 统一单滚动容器：前场草稿 + 渐隐细金线 + 后场抽屉共享同一滚动条槽位，确保左右 0px 严丝合缝对齐 */}
+      {/* 统一单滚动容器：前场草稿 + 内缩纸面细线 + 后场抽屉共享同一滚动条槽位，确保左右 0px 严丝合缝对齐 */}
       <div
+        ref={railScrollRef}
         className="qb-drawer-rail-list qb-scroll flex-1 overflow-y-auto px-4 pt-3.5 pb-5"
         data-has-selection={hasSpecificSelection ? "true" : "false"}
+        data-bottom-fade={hasBottomFade ? "true" : undefined}
         data-card-dragging={isDraggingCard ? "true" : undefined}
         data-bucket-hover-suppressed={isDraggingDrawerBucket || preview || reorderReleasePoint ? "true" : undefined}
+        onScroll={syncBottomFade}
         onPointerMove={(event) => {
           if (
             !isDraggingDrawerBucket && !preview && reorderReleasePoint &&
@@ -410,24 +434,17 @@ export function DrawerGroupRail({
           }
         }}
       >
-        <div className="flex flex-col">
+        <div ref={railContentRef} className="flex flex-col">
           {/* ============ 上半区：前场「草稿」（A2：眉标身份 + 卡内直出鲜活内容） ============ */}
-          <div className="pb-4">
-            <div className="mr-[6px] mb-2.5 flex items-center justify-between gap-2">
+          <div data-workbench-tour-target="draft" className="pb-4">
+            <div
+              data-workbench-tour-part="draft-header"
+              className="mr-[6px] mb-2.5 flex items-center justify-between gap-2"
+            >
               <div className="flex min-w-0 items-center gap-1.5">
-                {(isDraftSelected || unreadDraftCount > 0) && (
-                  <span
-                    aria-hidden="true"
-                    className="h-[6px] w-[6px] shrink-0 rounded-full"
-                    style={{
-                      backgroundColor: "var(--accent-beacon)",
-                      opacity: isDraftSelected || unreadDraftCount > 0 ? 1 : 0.45,
-                    }}
-                  />
-                )}
                 <span
                   className="text-[12px] font-semibold tracking-[0.01em]"
-                  style={{ color: "var(--text-primary)" }}
+                  style={{ color: "var(--text-secondary)" }}
                 >
                   草稿
                 </span>
@@ -596,7 +613,7 @@ export function DrawerGroupRail({
             </div>
           </div>
 
-          {/* ============ 一条渐隐暖金分界线（左右与上下纸叠顶层严格齐平） ============ */}
+          {/* ============ 上方内缩纸面分界线（与上下纸叠顶层及底部废纸篓分界线左右 0px 齐平） ============ */}
           <div
             aria-hidden="true"
             data-drawer-gold-divider="true"
@@ -604,8 +621,11 @@ export function DrawerGroupRail({
           />
 
           {/* ============ 下半区：后场「抽屉」（未分组与自定义彩色厚纸叠统一排序） ============ */}
-          <div className="flex flex-col gap-3.5 pt-3.5">
-            <div className="mr-[6px] flex items-center justify-between gap-2">
+          <div data-workbench-tour-target="drawer-section" className="flex flex-col gap-3.5 pt-3.5">
+            <div
+              data-workbench-tour-target="drawer-header"
+              className="mr-[6px] flex items-center justify-between gap-2"
+            >
               <div
                 className="min-w-0 truncate text-[12px] font-semibold tracking-[0.01em]"
                 style={{ color: "var(--text-secondary)" }}
@@ -1201,7 +1221,7 @@ export function DrawerGroupRail({
         </div>
       </div>
 
-      {/* 底部桌角废纸篓：40px 整栏通铺 · 极细左脊选中 · 拖拽全幅落点 */}
+      {/* 底部桌角废纸篓：整块底区热区 · 常态镜像内缩细线 · 选中平顺暖沙 */}
       <button
         type="button"
         data-drawer-trash-btn="true"
@@ -1236,9 +1256,16 @@ export function DrawerGroupRail({
         }}
         className={trashFooterClasses}
       >
+        <span
+          aria-hidden="true"
+          data-drawer-trash-divider="true"
+          className="qb-drawer-trash-divider"
+        />
         <span className="flex min-w-0 items-center gap-1.5">
           <Trash2
-            size={13}
+            size={13.5}
+            strokeWidth={inTrash && !isTrashDragArmed && !isTrashDropOver ? 1.95 : 1.7}
+            fill={inTrash && !isTrashDragArmed && !isTrashDropOver ? "var(--drawer-trash-icon-fill)" : "none"}
             className="shrink-0"
             style={
               inTrash && !isTrashDragArmed && !isTrashDropOver

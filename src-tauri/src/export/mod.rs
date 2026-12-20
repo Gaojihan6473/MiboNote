@@ -1,3 +1,3 @@
-pub mod escape_hatch;
+pub mod desktop;
 pub mod handoff;
 pub mod markdown;

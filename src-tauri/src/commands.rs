@@ -1,12 +1,12 @@
 use crate::engine::reveal_gate;
 use crate::export::markdown::{MarkdownExporter, NoteExporter};
-use crate::export::{escape_hatch, handoff};
+use crate::export::{desktop, handoff};
 use crate::llm::client::{is_local_endpoint, LlmClient, LlmError};
 use crate::models::{
     AiGenerateMode, ApiKeyStatus, AppSettings, BatchCopyMode, BatchCopyPayload, BeaconRecordItem,
     CaptureDragState, CaptureImagePreview, CaptureSessionContext, ContextSource, DiscardReason,
-    DrawerGroupItem, EdgeStatePayload, EscapeResult, ExportResult, LlmTestResult, ReviewCardItem,
-    ReviewTab, TelemetrySummary, ThemeMode, VoiceCredentialStatus,
+    DrawerGroupItem, EdgeStatePayload, ExportResult, LlmTestResult, ReviewCardItem, ReviewTab,
+    TelemetrySummary, ThemeMode, VoiceCredentialStatus,
 };
 use crate::os::context::screenshot::{self, CaptureScreenshotState};
 use crate::os::edge_probe::{self, CAPTURE_OPEN, EDGE_DRAGGING};
@@ -369,81 +369,6 @@ pub fn submit_beacon(
     }
     let _ = app.emit("beacon:data-changed", ());
     Ok(())
-}
-
-#[tauri::command]
-pub fn escape_to_ai(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    raw_input: String,
-    capture_duration_ms: u64,
-) -> Result<EscapeResult, String> {
-    state.voice.abort_session();
-    let ctx = state
-        .current_capture
-        .lock()
-        .map_err(|_| "Capture state locked".to_string())?
-        .clone();
-    let attached_image = state
-        .capture_screenshot
-        .lock()
-        .map_err(|_| "Screenshot state locked".to_string())?
-        .attached
-        .clone();
-    let selection = ctx.selection_text();
-    if raw_input.trim().is_empty() && selection.is_none() && attached_image.is_none() {
-        return Err("请输入内容、附带选区或附带画面".to_string());
-    }
-    let settings = state
-        .db
-        .get_settings()
-        .map_err(|_| "读取设置失败，请重试")?;
-
-    let effective_input = if raw_input.trim().is_empty() && selection.is_none() {
-        "请帮我分析截图中的内容，我会另行添加截图。"
-    } else {
-        raw_input.trim()
-    };
-    let result =
-        escape_hatch::launch_escape_hatch(effective_input, selection, &settings.escape_target_url)
-            .map_err(|error| match error {
-                escape_hatch::EscapeError::Clipboard(_) => "复制失败，请重试",
-                escape_hatch::EscapeError::Launch(_) => "文字已复制，未能打开外部 AI",
-            })?;
-
-    let uuid = Uuid::new_v4().to_string();
-    let save_failed = "外部 AI 已打开，本地保存失败，按 Enter 重试保存";
-    let saved_image_path = attached_image
-        .as_ref()
-        .map(|img| attachments::save_jpeg_atomic(&state.data_dir, &uuid, &img.jpeg_bytes))
-        .transpose()
-        .map_err(|_| save_failed)?;
-    if state
-        .db
-        .insert_beacon_with_image(
-            &uuid,
-            raw_input.trim(),
-            &ctx,
-            saved_image_path.as_deref(),
-            "escalated",
-        )
-        .is_err()
-    {
-        if let Some(rel) = saved_image_path.as_deref() {
-            attachments::remove_attachment_quietly(&state.data_dir, rel);
-        }
-        return Err(save_failed.into());
-    }
-    state.capture_generation.fetch_add(1, Ordering::AcqRel);
-    if let Ok(mut shot) = state.capture_screenshot.lock() {
-        shot.clear_all();
-    }
-    let _ = state
-        .db
-        .record_telemetry("capture_escape", Some(capture_duration_ms), None);
-    let _ = app.emit("beacon:data-changed", ());
-
-    Ok(result)
 }
 
 #[tauri::command]
@@ -1359,7 +1284,7 @@ pub fn batch_copy_beacons(
         return Err("没有可复制的记录".to_string());
     }
     let payload = handoff::format_beacons_for_copy(&records, mode, missing_ids);
-    escape_hatch::write_clipboard_unicode(&payload.text).map_err(|e| e.to_string())?;
+    desktop::write_clipboard_unicode(&payload.text).map_err(|e| e.to_string())?;
     Ok(payload)
 }
 
@@ -1503,50 +1428,8 @@ pub fn undo_delete_beacon(
 }
 
 #[tauri::command]
-pub fn escape_record_to_ai(
-    state: State<'_, AppState>,
-    beacon_id: i64,
-) -> Result<EscapeResult, String> {
-    let rec = state
-        .db
-        .get_record_by_id(beacon_id)
-        .map_err(|e| e.to_string())?;
-    let settings = state.db.get_settings().map_err(|e| e.to_string())?;
-
-    let selection = if rec.context_source == ContextSource::L1Selection.as_db_str() {
-        rec.context_text.as_deref()
-    } else {
-        None
-    };
-
-    let mut prompt_question = rec
-        .restored_question
-        .clone()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| rec.raw_input.clone());
-    if let Some(note) = rec
-        .user_note
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        prompt_question.push_str(&format!("\n\n我目前的想法与判断：{note}"));
-    }
-    if let Some(hook) = rec
-        .hook_sentence
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-    {
-        prompt_question.push_str(&format!("\n\n（已有初步线索供参考：{hook}）"));
-    }
-
-    escape_hatch::launch_escape_hatch(&prompt_question, selection, &settings.escape_target_url)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 pub fn open_external_anchor(target: String) -> Result<(), String> {
-    escape_hatch::open_external_target(&target).map_err(|e| e.to_string())
+    desktop::open_external_target(&target).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1557,13 +1440,13 @@ pub fn open_export_directory(state: State<'_, AppState>) -> Result<String, Strin
         return Err("导出目录为空，请先填写保存路径".to_string());
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建导出目录：{e}"))?;
-    escape_hatch::open_external_target(&dir).map_err(|e| e.to_string())?;
+    desktop::open_external_target(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
 }
 
 #[tauri::command]
 pub fn copy_text_to_clipboard(text: String) -> Result<(), String> {
-    escape_hatch::write_clipboard_unicode(&text).map_err(|e| e.to_string())
+    desktop::write_clipboard_unicode(&text).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1679,7 +1562,7 @@ pub fn unregister_cli_from_path() -> Result<crate::models::CliRegistrationStatus
 
 #[tauri::command]
 pub fn copy_cli_ai_guidance() -> Result<(), String> {
-    escape_hatch::write_clipboard_unicode(crate::external_read::build_ai_guidance_text())
+    desktop::write_clipboard_unicode(crate::external_read::build_ai_guidance_text())
         .map_err(|e| format!("复制失败：{e}"))
 }
 

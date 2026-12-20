@@ -7,6 +7,7 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ipc } from "../shared/ipc";
 import { applyTheme, readInitialThemeMode, resolveEffectiveTheme, subscribeSystemTheme } from "../shared/theme";
+import { useFirstHint } from "../shared/useFirstHint";
 import type {
   ApiKeyStatus,
   AppSettings,
@@ -21,13 +22,13 @@ import type {
 } from "../shared/types";
 import {
   computeTagStats,
-  getEscapeTargetName,
   isLocalLlmUrl,
   MAX_USER_TOPIC_TAGS,
   type TagSaveUndoInfo,
 } from "./review/helpers";
 import { RecordsTabView } from "./review/RecordsTabView";
 import { SettingsTabView, type SettingsSection } from "./review/SettingsTabView";
+import { WORKBENCH_TOUR_STEPS } from "./review/WorkbenchTourOverlay";
 
 interface ToastState {
   message: string;
@@ -87,6 +88,8 @@ export function ReviewWindow() {
   const [trashedRecords, setTrashedRecords] = useState<BeaconRecordItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [showLoadingHint, setShowLoadingHint] = useState(false);
+  const [workbenchTourStep, setWorkbenchTourStep] = useState(0);
+  const [manualWorkbenchTourOpen, setManualWorkbenchTourOpen] = useState(false);
 
   const trashUndo = useRef<{ ids: number[]; expires: number } | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -185,6 +188,37 @@ export function ReviewWindow() {
   }, [themeMode]);
 
   const isInitialLoading = loading || settings === null;
+  const hasWorkbenchData = records.length > 0 || drawerGroups.length > 0;
+  const [showFirstWorkbenchTour, dismissFirstWorkbenchTour] = useFirstHint(
+    "workbenchTour",
+    !isInitialLoading && !settingsOpen && !composingDraft && !drawerOverlayOpen && hasWorkbenchData,
+    { explicitDismissOnly: true },
+  );
+  const workbenchTourOpen =
+    !isInitialLoading &&
+    !settingsOpen &&
+    !composingDraft &&
+    !drawerOverlayOpen &&
+    (showFirstWorkbenchTour || manualWorkbenchTourOpen);
+
+  const handleCloseWorkbenchTour = useCallback(
+    (skipped = false) => {
+      const wasFirstAutoTour = showFirstWorkbenchTour && !manualWorkbenchTourOpen;
+      dismissFirstWorkbenchTour();
+      setManualWorkbenchTourOpen(false);
+      if (skipped && wasFirstAutoTour) {
+        showToast("可在设置左上角「?」随时重看使用指引", { durationMs: 3200 });
+      }
+    },
+    [dismissFirstWorkbenchTour, manualWorkbenchTourOpen, showFirstWorkbenchTour, showToast],
+  );
+
+  const handleReplayWorkbenchTour = useCallback(() => {
+    setSettingsOpen(false);
+    setComposingDraft(false);
+    setWorkbenchTourStep(0);
+    setManualWorkbenchTourOpen(true);
+  }, []);
   useEffect(() => {
     if (!isInitialLoading) {
       setShowLoadingHint(false);
@@ -462,22 +496,6 @@ export function ReviewWindow() {
       }
     },
     [refreshData, showToast],
-  );
-
-  const handleEscapeById = useCallback(
-    async (id: number) => {
-      try {
-        const res = await ipc.escapeRecordToAi(id);
-        showToast(
-          res.usedUrlParam
-            ? "已携带上下文打开 AI"
-            : "已复制问题与上下文，在 AI 页面按 Ctrl+V 即可发送",
-        );
-      } catch (err) {
-        showToast(`打开 AI 失败：${String(err)}`);
-      }
-    },
-    [showToast],
   );
 
   const handleUndoTrash = useCallback(async () => {
@@ -799,6 +817,28 @@ export function ReviewWindow() {
       if (settingsOpen) {
         return;
       }
+      if (workbenchTourOpen) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          handleCloseWorkbenchTour(true);
+          return;
+        }
+        if (e.key === "ArrowRight" || e.key === "Enter") {
+          e.preventDefault();
+          if (workbenchTourStep >= WORKBENCH_TOUR_STEPS.length - 1) {
+            handleCloseWorkbenchTour(false);
+          } else {
+            setWorkbenchTourStep((s) => s + 1);
+          }
+          return;
+        }
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          setWorkbenchTourStep((s) => Math.max(0, s - 1));
+          return;
+        }
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (
@@ -847,9 +887,12 @@ export function ReviewWindow() {
     composingDraft,
     drawerOverlayOpen,
     handleCloseReview,
+    handleCloseWorkbenchTour,
     handleStartBlankDraft,
     handleUndoTrash,
     settingsOpen,
+    workbenchTourOpen,
+    workbenchTourStep,
   ]);
 
   const handleChangeTheme = useCallback(
@@ -946,7 +989,6 @@ export function ReviewWindow() {
   const needsApiKey = Boolean(
     settings && !apiKeyStatus.configured && !isLocalLlmUrl(settings.llmBaseUrl),
   );
-  const escapeTargetName = getEscapeTargetName(settings?.escapeTargetUrl);
   const effectiveTheme = themeMode === "system" ? systemTheme : themeMode;
 
   const handleMinimize = () => {
@@ -1135,10 +1177,13 @@ export function ReviewWindow() {
           loading={loading}
           showLoadingHint={showLoadingHint}
           needsApiKey={needsApiKey}
-          escapeTargetName={escapeTargetName}
           composingDraft={composingDraft}
           onGoSettings={() => openSettingsModal("ai", false)}
           onDetailOpenChange={setDrawerOverlayOpen}
+          tourOpen={workbenchTourOpen}
+          tourStep={workbenchTourStep}
+          onChangeTourStep={setWorkbenchTourStep}
+          onCloseTour={handleCloseWorkbenchTour}
           onExportRecord={async (id) => {
             try {
               await pendingRecordSaves.current.get(id);
@@ -1174,7 +1219,6 @@ export function ReviewWindow() {
           onSaveBeaconTags={handleSaveBeaconTags}
           onToggleStarBeacon={handleToggleStarBeacon}
           onMarkRecordViewed={handleMarkRecordViewed}
-          onEscapeRecord={handleEscapeById}
           onCopyMarkdown={handleCopyMarkdown}
           onQuickCopyCard={handleQuickCopyCard}
           onOpenAnchor={handleOpenAnchor}
@@ -1211,6 +1255,7 @@ export function ReviewWindow() {
           telemetry={telemetry}
           showLoadingHint={showLoadingHint}
           onClose={closeSettingsModal}
+          onReplayWorkbenchTour={handleReplayWorkbenchTour}
           onChangeTheme={handleChangeTheme}
           onSaveAll={handleSaveAllSettings}
           onDeleteApiKey={handleDeleteApiKey}

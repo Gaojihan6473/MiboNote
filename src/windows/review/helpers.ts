@@ -421,52 +421,6 @@ export function findLlmPreset(baseUrl: string, modelId: string) {
   return null;
 }
 
-export interface EscapePreset {
-  id: string;
-  name: string;
-  url: string;
-  supportsDirectPrompt: boolean;
-}
-
-export const ESCAPE_TARGET_PRESETS: EscapePreset[] = [
-  {
-    id: "chatgpt",
-    name: "ChatGPT",
-    url: "https://chatgpt.com/?q={encoded_prompt}",
-    supportsDirectPrompt: true,
-  },
-  {
-    id: "perplexity",
-    name: "Perplexity",
-    url: "https://www.perplexity.ai/search?q={encoded_prompt}",
-    supportsDirectPrompt: true,
-  },
-  {
-    id: "deepseek",
-    name: "DeepSeek 网页版",
-    url: "https://chat.deepseek.com/",
-    supportsDirectPrompt: false,
-  },
-  {
-    id: "claude",
-    name: "Claude",
-    url: "https://claude.ai/new",
-    supportsDirectPrompt: false,
-  },
-  {
-    id: "kimi",
-    name: "Kimi",
-    url: "https://kimi.moonshot.cn/",
-    supportsDirectPrompt: false,
-  },
-];
-
-export function getEscapeTargetName(escapeTargetUrl?: string | null): string {
-  if (!escapeTargetUrl) return "AI";
-  const matched = ESCAPE_TARGET_PRESETS.find((p) => p.url === escapeTargetUrl.trim());
-  return matched ? matched.name : "AI";
-}
-
 type RecordMarkdownCopySource = Pick<
   BeaconRecordItem,
   | "rawInput"

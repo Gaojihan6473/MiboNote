@@ -1,4 +1,4 @@
-import { ArrowUpRight, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PerspectiveModule } from "../../shared/types";
 import { getAiSubQuestion } from "./helpers";
@@ -17,8 +17,6 @@ interface AiClueDrawerProps {
   onHeightChange?: (height: number) => void;
   onRequestClose?: () => void;
   onReanalyzeWithHint?: (hint: string) => Promise<void>;
-  onEscapeToAi?: () => void;
-  escapeTargetName?: string;
 }
 
 /**
@@ -39,8 +37,6 @@ export function AiClueDrawer({
   onHeightChange,
   onRequestClose,
   onReanalyzeWithHint,
-  onEscapeToAi,
-  escapeTargetName,
 }: AiClueDrawerProps) {
   const [activeAiTab, setActiveAiTab] = useState<AiTabKey>("core");
   const [hintOpen, setHintOpen] = useState(false);
@@ -150,7 +146,7 @@ export function AiClueDrawer({
       >
         <div className={`w-full px-8 pt-2.5 pb-2 ${centered ? "mx-auto max-w-[640px]" : ""}`}>
           {/* 顶栏收口：左侧下划线轻 Tab（或核心线索标题），右侧极简操作 */}
-          {(modules.length > 0 || onReanalyzeWithHint || onEscapeToAi) && (
+          {(modules.length > 0 || onReanalyzeWithHint) && (
             <div
               className="flex flex-wrap items-end justify-between gap-2 border-b"
               style={{ borderColor: "var(--border-hairline-soft)" }}
@@ -194,38 +190,25 @@ export function AiClueDrawer({
                 )}
               </div>
 
-              {(onReanalyzeWithHint || onEscapeToAi) && (
+              {onReanalyzeWithHint && (
                 <div className="flex shrink-0 items-center gap-1 pb-1.5">
-                  {onReanalyzeWithHint && (
-                    <button
-                      type="button"
-                      onClick={() => setHintOpen((v) => !v)}
-                      title="补充背景，让 AI 重新理解这条记录"
-                      className="qb-btn-ghost-muted inline-flex cursor-pointer items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium"
-                      style={
-                        hintOpen
-                          ? {
-                              backgroundColor: "var(--status-ready-bg)",
-                              color: "var(--status-ready-fg)",
-                            }
-                          : undefined
-                      }
-                    >
-                      <RefreshCw size={10.5} />
-                      <span>{hintOpen ? "收起" : "补充背景"}</span>
-                    </button>
-                  )}
-                  {onEscapeToAi && (
-                    <button
-                      type="button"
-                      title={`携带原文、你的批注与线索，在 ${escapeTargetName ?? "外部 AI"} 中继续追问`}
-                      onClick={onEscapeToAi}
-                      className="qb-btn-ghost-muted inline-flex cursor-pointer items-center gap-0.5 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium"
-                    >
-                      <span>去问 AI</span>
-                      <ArrowUpRight size={11} />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setHintOpen((v) => !v)}
+                    title="补充背景，让 AI 重新理解这条记录"
+                    className="qb-btn-ghost-muted inline-flex cursor-pointer items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium"
+                    style={
+                      hintOpen
+                        ? {
+                            backgroundColor: "var(--status-ready-bg)",
+                            color: "var(--status-ready-fg)",
+                          }
+                        : undefined
+                    }
+                  >
+                    <RefreshCw size={10.5} />
+                    <span>{hintOpen ? "收起" : "补充背景"}</span>
+                  </button>
                 </div>
               )}
             </div>

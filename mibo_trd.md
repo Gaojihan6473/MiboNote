@@ -52,7 +52,7 @@ flowchart TB
         Queue["异步推演 Worker（指数退避 / 门控 / 原位补算）"]
         Gate["亮光闸门调度器（60s 复核 / 三种提醒模式）"]
         Metabolism["代谢任务（每 30 分钟清理 14 天过期记录）"]
-        Exporter["输出器（Markdown 原子直写 + 逃生舱抛射）"]
+        Exporter["输出器（Markdown 原子直写）"]
         Vector["[候选] 本地混合检索"]
     end
 
@@ -92,6 +92,7 @@ flowchart TB
 
 * **首次提示状态**由 `src/shared/useFirstHint.ts` 管理。按 capture、screenshot、group、page、star 分别写入 WebView 的 `localStorage`，键名以 `mibo.hint.` 开头（兼容读取历史 `querybeacon.hint.`），仅保存展示标记。存储不可用时退回当前 WebView 的内存集合。其中 `capture` 启用显式确认模式（`explicitDismissOnly`），仅在单击提示胶囊或收到双击右 `Alt` 派发的 `beacon:hotkey-capture` 时才持久化并永久消除，鼠标移离热区或点耳片仅临时隐藏。
 * **耳片提示命中范围**使用 292 × 136 逻辑像素的透明窗口。原悬停入口保持不变，前端通过 `set_edge_hint_visible(visible: bool)` 通知 Rust，显示胶囊及点击交接期间将悬停保活范围沿水平中心线上下各 28px 延伸至窗口左缘，支持横移点击。单击后胶囊在 260ms 内收缩，完成后再挂载微钮并淡入图标。交接后最多保留 1.5 秒横移时间，进入微钮或离开热区时提前恢复原穿透范围。
+* **待阅提醒**　EdgeWindow 使用同一亮灯条件控制耳片与主面板圆钮的暖色外轮廓及圆钮红点。待阅数量保留在按钮的无障碍名称中。亮灯状态不参与宽度计算和标志定位。
 
 * **启动与防主线程死锁：** Tauri 启动时先初始化 SQLite 并注册 `AppState`，进入事件循环后再创建预热 WebView（确保边缘与捕获窗首条 IPC 可读设置）。Windows WebView2 严禁在同步命令、托盘回调或 `run_on_main_thread` 中直接调用 `WebviewWindowBuilder::build()`，新建窗口一律经由 `async fn` + `tauri::async_runtime::spawn` 完成。
 * **桌面品牌**　Mibo Note 的开场、耳片和主面板共用 `MiboMark.tsx`、`dockMark.ts` 和主题变量。成功收回时由可见耳片响应 `beacon:capture-flash`，重复事件重启动画。Windows 主窗口与托盘通过 `shell_icon.rs` 共用透明底图标。按 SystemUsesLightTheme 选择墨黑或反白书页，收到主题变更事件时更新。EXE 和安装资源保留暖纸底，快捷方式使用 `mibo-inset-v5.ico`。应用 `productName`、可执行文件、标识、数据目录、凭据服务名与周度导出文件全面统一为 `Mibo Note` / `mibo-note.exe` / `com.mibo.note` / `mibo-note.db` / `Mibo Note` / `MiboNote-YYYY-Www.md`，并在首次升级启动时自动无损迁移历史 `QueryBeacon` 数据库、附件与凭据。[定稿和时间轴](docs/mibo-note/README.md)。
@@ -102,7 +103,7 @@ flowchart TB
 * **边缘热区检测（弃用 `WH_MOUSE_LL`）：** 独立轻量线程以 **25Hz（40ms）** 调用 `GetCursorPos()` 结合屏幕工作区矩形与实际 DPI 缩放倍率判定停靠耳片热区（规避鼠标钩子掉帧与杀软误报）。光标进入时切换穿透态并提前锁定外部 `prev_hwnd`，保活热区精准包覆探出耳片与左侧 `5px` 间距的 `24×24px` 实心轻纸墨主面板圆钮（悬停无文字气泡，点击直达主面板，拖动耳片或展开捕获窗时隐去）；`beacon-edge` 附加 `WS_EX_NOACTIVATE` 防抢焦点（若 WebView2 短暂夺焦则在 L1 抓取前毫秒级恢复 `prev_hwnd`，但主面板自身在前台时不强拉旧外部窗）。
 * **键盘双击状态机（右 `Alt`）：** `WH_KEYBOARD_LL` 回调内**零 I/O、零内存分配、零锁等待**，仅维护极简原子状态机判定连续两次 `VK_RMENU` 松开间隔 `< 300ms` 且期间无其他键按下，通过无锁 Channel 投递信号后立即 `CallNextHookEx`。
 * **托盘显隐与双态 1:1 拖拽：** 托盘右键切换「隐藏 / 显示边缘信标」直接隐去 `beacon-edge` 并暂停边缘热区（保留双击右 `Alt`）。收起态与展开态拖动均基于前端 Pointer Capture + Rust `GetCursorPos()` / `SetWindowPos()` 物理像素 1:1 原子移动，规避高 DPI 漂移与 Aero Snap 误最大化；展开态靠近右缘 `48px` 时磁吸联动并持久化 `edge_anchor_y_ratio`。
-* **草稿暂存、空闲收回与焦点归还：** `beacon-capture` 预热驻留；失焦或连续 10 秒无动作（拖拽/录音/提交期暂停）时收起并在内存暂存未发草稿 3 分钟；`Esc` / 提交 / 逃生舱清空草稿，播放 `165ms` 收回动效后隐藏并同步调用 `SetForegroundWindow(prev_hwnd)` 归还焦点。
+* **草稿暂存、空闲收回与焦点归还：** `beacon-capture` 预热驻留；失焦或连续 10 秒无动作（拖拽/录音/提交期暂停）时收起并在内存暂存未发草稿 3 分钟；`Esc` / 提交清空草稿，播放 `165ms` 收回动效后隐藏并同步调用 `SetForegroundWindow(prev_hwnd)` 归还焦点。
 
 ### 2.2 双通道上下文采集与零副作用剪贴板恢复
 目标总耗时 `< 150ms`（L1 `< 40ms`、单帧预缓 `< 80ms`），全部在唤起瞬间于后台工作线程执行：
@@ -143,9 +144,13 @@ flowchart TB
 * **模型预设与结构化约束：** `src/windows/review/helpers.ts` 按厂商/模型维护多端点预设，新配置默认 DeepSeek `deepseek-flash`（直连关闭思考模式）；直连 OpenAI GPT-5/6 探测用 `max_completion_tokens` 且省略采样温度；优先 `response_format: json_schema`，不支持则退回 Prompt 约束 + 严格 `serde_json` 校验；`PerspectiveKind` 支持 6 类现行视角并向下兼容 `challenge | history | mvp` 及 `#[serde(other)]` 兜底；网络失败按 `10s / 30s / 2m / 10m` 指数退避重试，解析失败最多重试 2 次。
 * **识趣门控与成本防线：** 单次选区硬截断 ≤ 1500 字符；Prompt 含备忘/行动速记门控与历史标签词表（非废纸篓 Top 20 高频标签 + 本地相似历史记录补漏标签，仅传标签词不外发原文），输出采用 `reusedTags` / `newTags` 先复用再新建并向下兼容 `topicTags`；支持「手动按需生成 AI 线索」开关与每日自动整理上限。单个 Worker 领取任务时跳过冷却中的 ID，发送前复查额度，超限自动任务转为本地 ready。自动任务的 pending_hint / user_hint 为 NULL，手动无补词存空串，手动补词存实际文本。旧数据不迁移，历史无补词的手动分析仍可能计入当天额度。
 * **无 API Key 本地闭环与原位补算：** 未配置有效云端凭据且非本地端点时，`submit_beacon` 直接以 `status = 'ready'` 入库，详情与导出通过 `LEFT JOIN` 完整运作；补填凭据后 Worker 先清空 `queued`，空闲时对仍在 `ready` 且缺分析的记录调用 `attach_analysis_preserving_status` 原位补算（不篡改用户已改状态，遇 401/403 暂停而不将本地记录标为 `failed`）。
-* **逃生舱与本地导出：** 逃生舱将原话与保留选区写入剪贴板，优先以 URL Query（编码 ≤ 2000 字符）打开目标 AI，否则打开首页并提示粘贴；`MarkdownExporter` 先写 `.tmp` 再原子重命名，输出标准 YAML Frontmatter 并同步图片至 `assets/<uuid>.jpg`。图片读写失败中止导出，不更新导出状态。单文件和附件同内容复用、异内容加序号另存。周度段落以 UUID 注释识别，冲突返回错误，历史无标记段落仅在导出路径相同且内容匹配时复用。逃生舱跳转后若图片或数据库写入失败，回传错误并保留输入供本地重试。
+* **本地导出：** `MarkdownExporter` 先写 `.tmp` 再原子重命名，输出标准 YAML Frontmatter 并同步图片至 `assets/<uuid>.jpg`。图片读写失败中止导出，不更新导出状态。单文件和附件同内容复用、异内容加序号另存。周度段落以 UUID 注释识别，冲突返回错误，历史无标记段落仅在导出路径相同且内容匹配时复用。
 
 ---
+
+### 主面板与设置导览
+
+两套导览（主面板 4 步：草稿→未分组→抽屉分组→搜索；设置页 5 步：快捷键→AI 模型→提醒时间→外部读取→保存位置）复用 `src/windows/review/TourCard.tsx` 的固定横卡、分段进度条、轻柔焦遮罩（`TourBlurBackdrop`）和 SVG 暖琥珀连接组件（无拼接三角尖）。卡片位置仅由容器尺寸决定，按钮固定在卡片底部，左侧为无字纯几何插画（窄布局隐藏），支持 `←` / `→` / `Enter` / `Esc` 键盘闭环。主面板顶栏不增常驻问号图标，首次提前跳过主面板导览时以轻 Toast 提示重看路径；设置左栏顶部 `?` 统一收纳「主面板指引 / 设置页指引」双项轻菜单（点主面板指引自动关闭设置并原地重播）。主面板导览开启期间抑制背景重复的拖放建组横幅，为右栏目标绘制圆角折线，为搜索框绘制垂线；设置页仅对右侧非聚光区做轻柔焦并保持左侧导航清晰，滚动内容区对齐目标（外部读取与导出步均单行框选防裁切），提醒方式一行在对应步骤可直接试选且沿用原设置草稿。真机回归使用第一步按钮中心坐标连续点击。
 
 ## 3. 数据模型与状态机
 
@@ -239,7 +244,6 @@ CREATE TABLE settings (
 stateDiagram-v2
     [*] --> queued : "Enter 提交（自动 AI 推演开启）"
     [*] --> ready : "Enter 提交（无 API Key / 手动模式）或原地「+ 新草稿」"
-    [*] --> escalated : "Shift+Enter 逃生舱单向抛射"
 
     queued --> processing : "Worker 领取任务"
     processing --> ready : "推演成功（受亮光闸门控制外显）"
@@ -265,7 +269,7 @@ stateDiagram-v2
 ```
 
 ### 3.3 亮光闸门与代谢调度
-* **亮光闸门（`reveal_gate.rs` · 逐条点开查看即熄灯）：** 每 60 秒复核一次，并在启动、草稿变更、点开查看、跨区拖入抽屉与保存设置时立即重算；统计 `status = 'ready' AND cluster_id IS NULL AND reviewed_at IS NULL` 的前场未浏览新草稿。仅打开主面板不再全局熄灯，当用户逐条点开浏览、在浮笺翻页经过或将其拖入抽屉/扔进废纸篓直至未浏览新草稿清零时，微光与微点自动熄灭：
+* **亮光闸门（`reveal_gate.rs` · 逐条点开查看即熄灯）：** 每 60 秒复核一次，并在启动、草稿变更、点开查看、跨区拖入抽屉与保存设置时立即重算；统计 `status = 'ready' AND cluster_id IS NULL AND reviewed_at IS NULL` 的前场未浏览新草稿。仅打开主面板不再全局熄灯，当用户逐条点开浏览、在浮笺翻页经过或将其拖入抽屉/扔进废纸篓直至未浏览新草稿清零时，暖色轮廓与红点自动熄灭：
   1. **固定时段：** 按本地时间判定（默认 `12:00–13:30`、`18:00–23:00`，支持跨午夜）；
   2. **记录后延迟：** 比较 `created_at <= now - delay`（默认 5 小时，范围 1–24 小时），整理晚于到期则在整理完成瞬间亮灯；
   3. **整理完成即提醒：** 兼容旧版 `alwaysReveal` 回退逻辑。
@@ -290,7 +294,7 @@ stateDiagram-v2
 3. **透明可剥离：** 自动捕获的上下文在提交前全部以胶囊明示并支持一键剔除，支持敏感进程与标题黑名单。
 
 ### 4.3 本地指标自观测
-收口于居中设置浮层「使用统计 → 运行诊断」（数据仅存本地 `telemetry_events`）：展示平均记录用时、窗口响应速度（P95 呼出延迟）、附带选区比例、直接问 AI 比例（`> 30%` 警戒）、AI 理解有误率、存为笔记比例及累计 Token 估算。
+收口于居中设置浮层「使用统计 → 运行诊断」（数据仅存本地 `telemetry_events`）：展示平均记录用时、窗口响应速度（P95 呼出延迟）、附带选区比例、AI 理解有误率、存为笔记比例及累计 Token 估算。
 
 ---
 
@@ -386,7 +390,7 @@ MiboNote/
 │   └── export/
 │       ├── markdown.rs             # 本地 Markdown 原子直写与图片同步
 │       ├── handoff.rs              # 跨分组批量复制与按序上下文组装（复用只读规则）
-│       └── escape_hatch.rs         # 外部 AI URL/剪贴板单向抛射
+│       └── desktop.rs              # 通用链接、路径打开与剪贴板写入
 └── src/                            # React + TypeScript 多窗口前端
     ├── main.tsx                    # 窗口路由入口
     ├── shared/                     # ipc.ts / types.ts / theme.ts

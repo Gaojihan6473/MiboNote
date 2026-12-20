@@ -85,27 +85,6 @@ function truncateTitle(title: string, maxLen = 18): string {
   return trimmed.length > maxLen ? `${trimmed.slice(0, maxLen)}…` : trimmed;
 }
 
-/** 极简「星芒 + 右上外抛箭头」组合图标：兼顾 AI 语义与单向抛射至外部 */
-function SparkEscapeIcon() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M9.5 19c0-3.2-1.8-5-5-5 3.2 0 5-1.8 5-5 0 3.2 1.8 5 5 5-3.2 0-5 1.8-5 5Z" />
-      <path d="M15 4h5v5" />
-      <path d="M14.5 9.5 20 4" />
-    </svg>
-  );
-}
-
 export function CaptureWindow() {
   const [text, setText] = useState("");
   const [ctx, setCtx] = useState<CaptureSessionContext>(EMPTY_CTX);
@@ -119,7 +98,6 @@ export function CaptureWindow() {
   const [imageError, setImageError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [escapeHint, setEscapeHint] = useState<string | null>(null);
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
   const [phase, setPhase] = useState<BubblePhase>("hidden");
   const [dockedToEdge, setDockedToEdge] = useState(true);
@@ -158,7 +136,6 @@ export function CaptureWindow() {
   const cropCollapseTimerRef = useRef<number | null>(null);
   const cropWindowShrinkTimerRef = useRef<number | null>(null);
   const cropSpaceHeldRef = useRef(false);
-  const escapeDelayTimerRef = useRef<number | null>(null);
   const idleTimerRef = useRef<number | null>(null);
   const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
   const lastCardHeightRef = useRef(DEFAULT_CARD_HEIGHT);
@@ -214,10 +191,6 @@ export function CaptureWindow() {
     if (cropWindowShrinkTimerRef.current !== null) {
       window.clearTimeout(cropWindowShrinkTimerRef.current);
       cropWindowShrinkTimerRef.current = null;
-    }
-    if (escapeDelayTimerRef.current !== null) {
-      window.clearTimeout(escapeDelayTimerRef.current);
-      escapeDelayTimerRef.current = null;
     }
     if (idleTimerRef.current !== null) {
       window.clearTimeout(idleTimerRef.current);
@@ -419,7 +392,6 @@ export function CaptureWindow() {
           updateText("");
         }
 
-        setEscapeHint(null);
         setSubmitError(null);
         setSubmitting(false);
         setDragging(false);
@@ -573,7 +545,6 @@ export function CaptureWindow() {
       croppingImage ||
       isVoiceActive ||
       submitting ||
-      escapeHint !== null ||
       submitError !== null
     ) {
       if (idleTimerRef.current !== null) {
@@ -629,7 +600,7 @@ export function CaptureWindow() {
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("wheel", resetIdleTimer);
     };
-  }, [collapseAndHide, croppingImage, dragging, escapeHint, isVoiceActive, phase, submitting, submitError]);
+  }, [collapseAndHide, croppingImage, dragging, isVoiceActive, phase, submitting, submitError]);
 
   const handleToggleVoice = useCallback(async () => {
     if (!voiceConfigured || submitting || phaseRef.current !== "open") return;
@@ -884,7 +855,7 @@ export function CaptureWindow() {
   };
 
   const handleSubmit = useCallback(async () => {
-    if (submitting || imageBusy || escapeHint || phaseRef.current !== "open") return;
+    if (submitting || imageBusy || phaseRef.current !== "open") return;
     const trimmed = textRef.current.trim();
     if (!trimmed && !selectionText && !hasImageRef.current) return;
     if (voiceActiveRef.current) {
@@ -907,49 +878,7 @@ export function CaptureWindow() {
     } finally {
       setSubmitting(false);
     }
-  }, [collapseAndHide, selectionText, submitting, updateText, imageBusy, escapeHint, focusInput]);
-
-  const handleEscapeHatch = useCallback(async () => {
-    if (submitting || imageBusy || escapeHint || phaseRef.current !== "open") return;
-    const trimmed = textRef.current.trim();
-    if (!trimmed && !selectionText && !hasImageRef.current) return;
-    if (voiceActiveRef.current) {
-      voiceSessionIdRef.current = null;
-      voiceAnchorRef.current = null;
-      setVoiceState("idle");
-    }
-    setSubmitting(true);
-    suppressBlurRef.current = true;
-    const hadImage = hasImageRef.current;
-    const durationMs = Math.max(1, Math.round(performance.now() - openedAtRef.current));
-    try {
-      const res = await ipc.escapeToAi(trimmed, durationMs);
-      setSubmitError(null);
-      draftRef.current = null;
-      updateText("");
-      if (res.usedUrlParam && !hadImage) {
-        collapseAndHide(false, false, false);
-      } else {
-        setEscapeHint(
-          hadImage
-            ? res.usedUrlParam
-              ? "已带文字，截图需另加"
-              : "Ctrl+V 贴文字，截图需另加"
-            : "已复制提问，按 Ctrl+V 粘贴",
-        );
-        escapeDelayTimerRef.current = window.setTimeout(() => {
-          escapeDelayTimerRef.current = null;
-          collapseAndHide(false, false, false);
-        }, 1200);
-      }
-    } catch (error) {
-      suppressBlurRef.current = false;
-      setSubmitError(typeof error === "string" ? error : "打开外部 AI 失败，请重试");
-      focusInput();
-    } finally {
-      setSubmitting(false);
-    }
-  }, [collapseAndHide, selectionText, submitting, updateText, imageBusy, escapeHint, focusInput]);
+  }, [collapseAndHide, selectionText, submitting, updateText, imageBusy, focusInput]);
 
   const handleOpenMainPanel = () => {
     if (submitting || phase !== "open") return;
@@ -1024,14 +953,8 @@ export function CaptureWindow() {
       }
 
       if (e.key === "Enter") {
-        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
         const target = e.target as HTMLElement | null;
-
-        if (e.shiftKey) {
-          e.preventDefault();
-          void handleEscapeHatch();
-          return;
-        }
 
         // 焦点位于按钮或链接上时放行原生点击，避免误把未写完内容直接提交
         if (target?.closest("button, a")) {
@@ -1053,7 +976,6 @@ export function CaptureWindow() {
     ctx.sourceTitle,
     dragging,
     handleAttachScreenshot,
-    handleEscapeHatch,
     handleRemoveScreenshot,
     handleStripContext,
     handleSubmit,
@@ -1379,7 +1301,6 @@ export function CaptureWindow() {
   const hasInput = text.trim().length > 0;
   const hasSelection = Boolean(selectionText);
   const canSubmit = hasInput || hasSelection || hasImage;
-  const canEscape = hasInput || hasSelection || hasImage;
   const hasCropSource = Boolean(originalImageDataUrl || imageDataUrl);
   const isCropExpanded = croppingImage && hasCropSource;
   // 严格遵守亮光闸门：仅在开灯时段且有待批阅时才展示微点与计数，专注锁定期保持绝对静默
@@ -1433,21 +1354,7 @@ export function CaptureWindow() {
           }}
         />
 
-        {/* 右上角极简轻操作组：[直接问 AI] + [打开主面板] */}
         <div className="absolute top-2.5 right-3 z-10 flex items-center gap-1">
-          <button
-            type="button"
-            disabled={!canEscape || submitting || imageBusy || Boolean(escapeHint)}
-            title="Shift+Enter：直接问 AI（单向抛射至外部 AI）"
-            aria-label="直接问 AI"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => void handleEscapeHatch()}
-            className="qb-transition inline-flex h-[24px] w-[24px] cursor-pointer items-center justify-center rounded-[7px] border-0 bg-transparent p-0 opacity-60 hover:opacity-100 disabled:cursor-default disabled:opacity-25"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <SparkEscapeIcon />
-          </button>
-
           <button
             type="button"
             title={
@@ -1513,7 +1420,7 @@ export function CaptureWindow() {
                   ? "记下此刻的想法，或直接回车留存画面..."
                   : "记下此刻的想法…"
             }
-            className="w-full resize-none border-0 bg-transparent p-0 pr-14 text-[15px] leading-[1.55] outline-none select-text placeholder:opacity-55"
+            className="w-full resize-none border-0 bg-transparent p-0 pr-8 text-[15px] leading-[1.55] outline-none select-text placeholder:opacity-55"
             style={{
               color: "var(--text-primary)",
               fontFamily: "var(--font-sans)",
@@ -1765,7 +1672,7 @@ export function CaptureWindow() {
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {renderSelectionOrSourceCapsule()}
               {renderImageCapsule()}
-              {showShotHint && !isVoiceActive && !escapeHint && (
+              {showShotHint && !isVoiceActive && (
                 <button type="button" data-hint="screenshot" className="qb-hint qb-hint-shot"
                   onMouseDown={(e) => e.preventDefault()} onClick={dismissShotHint}>
                   <kbd>Alt</kbd> + <kbd>S</kbd> 附带窗口截图
@@ -1773,102 +1680,93 @@ export function CaptureWindow() {
               )}
             </div>
 
-            {escapeHint ? (
-              <span
-                className="shrink-0 text-[12px] font-medium"
-                style={{ color: "var(--accent-save)" }}
-              >
-                {escapeHint}
-              </span>
-            ) : (
-              <div className="flex shrink-0 items-center gap-1.5">
-                {voiceConfigured &&
-                  (voiceState === "connecting" ? (
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      title="正在连接语音..."
-                      aria-label="停止语音连接"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => void handleToggleVoice()}
-                      className="qb-transition inline-flex h-[28px] cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium"
-                      style={{
-                        backgroundColor: "var(--status-ready-bg)",
-                        border: "1px solid var(--status-ready-border)",
-                        color: "var(--status-ready-fg)",
-                      }}
-                    >
-                      <Loader2 size={12} className="animate-spin" />
-                      <span>连接中</span>
-                    </button>
-                  ) : voiceState === "recording" ? (
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      title="点击停止语音输入 (Alt+V)"
-                      aria-label="停止语音输入"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => void handleToggleVoice()}
-                      className="qb-transition inline-flex h-[28px] cursor-pointer items-center gap-2 rounded-full px-2.5 text-[12px] font-medium"
-                      style={{
-                        backgroundColor: "var(--status-ready-bg)",
-                        border: "1px solid var(--status-ready-border)",
-                        color: "var(--status-ready-fg)",
-                      }}
-                    >
-                      <span className="inline-flex items-center gap-[2px]" aria-hidden="true">
-                        <span className="qb-voice-wave-bar" />
-                        <span className="qb-voice-wave-bar" />
-                        <span className="qb-voice-wave-bar" />
-                      </span>
-                      <span className="qb-mono text-[11.5px] tabular-nums">
-                        {formatVoiceClock(voiceElapsedSec)}
-                      </span>
-                      <span
-                        className="inline-block h-[7px] w-[7px] rounded-[1.5px]"
-                        style={{ backgroundColor: "var(--accent-beacon)" }}
-                      />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      title="语音输入 (Alt+V)"
-                      aria-label="语音输入"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => void handleToggleVoice()}
-                      className="qb-transition inline-flex h-[30px] w-[30px] cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 opacity-70 hover:opacity-100 disabled:cursor-default disabled:opacity-35"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      <Mic size={16} strokeWidth={1.9} />
-                    </button>
-                  ))}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {voiceConfigured &&
+                (voiceState === "connecting" ? (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    title="正在连接语音..."
+                    aria-label="停止语音连接"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => void handleToggleVoice()}
+                    className="qb-transition inline-flex h-[28px] cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium"
+                    style={{
+                      backgroundColor: "var(--status-ready-bg)",
+                      border: "1px solid var(--status-ready-border)",
+                      color: "var(--status-ready-fg)",
+                    }}
+                  >
+                    <Loader2 size={12} className="animate-spin" />
+                    <span>连接中</span>
+                  </button>
+                ) : voiceState === "recording" ? (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    title="点击停止语音输入 (Alt+V)"
+                    aria-label="停止语音输入"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => void handleToggleVoice()}
+                    className="qb-transition inline-flex h-[28px] cursor-pointer items-center gap-2 rounded-full px-2.5 text-[12px] font-medium"
+                    style={{
+                      backgroundColor: "var(--status-ready-bg)",
+                      border: "1px solid var(--status-ready-border)",
+                      color: "var(--status-ready-fg)",
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-[2px]" aria-hidden="true">
+                      <span className="qb-voice-wave-bar" />
+                      <span className="qb-voice-wave-bar" />
+                      <span className="qb-voice-wave-bar" />
+                    </span>
+                    <span className="qb-mono text-[11.5px] tabular-nums">
+                      {formatVoiceClock(voiceElapsedSec)}
+                    </span>
+                    <span
+                      className="inline-block h-[7px] w-[7px] rounded-[1.5px]"
+                      style={{ backgroundColor: "var(--accent-beacon)" }}
+                    />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    title="语音输入 (Alt+V)"
+                    aria-label="语音输入"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => void handleToggleVoice()}
+                    className="qb-transition inline-flex h-[30px] w-[30px] cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 opacity-70 hover:opacity-100 disabled:cursor-default disabled:opacity-35"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <Mic size={16} strokeWidth={1.9} />
+                  </button>
+                ))}
 
-                <button
-                  type="button"
-                  disabled={!canSubmit || submitting || imageBusy}
-                  title={
-                    !hasInput && (hasSelection || hasImage)
-                      ? "Enter：直接留存已捕获现场，稍后由后台提炼切入点"
-                      : "Enter：先存进队列，后台整理好后再集中批阅"
-                  }
-                  aria-label="存入队列"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => void handleSubmit()}
-                  className="qb-transition inline-flex h-[30px] w-[30px] cursor-pointer items-center justify-center rounded-full border-0 p-0 disabled:cursor-default"
-                  style={{
-                    backgroundColor: canSubmit
-                      ? "var(--btn-send-bg)"
-                      : "var(--btn-send-disabled-bg)",
-                    color: canSubmit
-                      ? "var(--btn-send-fg)"
-                      : "var(--btn-send-disabled-fg)",
-                  }}
-                >
-                  <ArrowUp size={15} strokeWidth={2.4} />
-                </button>
-              </div>
-            )}
+              <button
+                type="button"
+                disabled={!canSubmit || submitting || imageBusy}
+                title={
+                  !hasInput && (hasSelection || hasImage)
+                    ? "Enter：直接留存已捕获现场，稍后由后台提炼切入点"
+                    : "Enter：先存进队列，后台整理好后再集中批阅"
+                }
+                aria-label="存入队列"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void handleSubmit()}
+                className="qb-transition inline-flex h-[30px] w-[30px] cursor-pointer items-center justify-center rounded-full border-0 p-0 disabled:cursor-default"
+                style={{
+                  backgroundColor: canSubmit
+                    ? "var(--btn-send-bg)"
+                    : "var(--btn-send-disabled-bg)",
+                  color: canSubmit
+                    ? "var(--btn-send-fg)"
+                    : "var(--btn-send-disabled-fg)",
+                }}
+              >
+                <ArrowUp size={15} strokeWidth={2.4} />
+              </button>
+            </div>
           </div>
         </div>
       </div>

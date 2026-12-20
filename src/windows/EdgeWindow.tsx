@@ -183,7 +183,9 @@ export function EdgeWindow() {
     return () => { void ipc.setEdgeHintVisible(false).catch(() => {}); };
   }, [keepHintArea]);
   const isPanelHovered = showPanelButton && panelHovered;
-  const orbCount = isLit ? Math.min(3, Math.max(1, edgeState.readyCount)) : 0;
+  const litBorder = "rgba(var(--dock-light-rgb), 0.50)";
+  const panelBorder = isPanelHovered ? "var(--dock-panel-border-hover)" : "var(--dock-panel-border)";
+  const panelShadow = isPanelHovered ? "var(--dock-panel-shadow-hover)" : "var(--dock-panel-shadow)";
   const pulseActive = docked && flashing;
   const handleOpenReview = () => {
     dismissCaptureHint();
@@ -249,17 +251,7 @@ export function EdgeWindow() {
     }
   };
 
-  const tabWidth = isLit
-    ? dragging
-      ? 51
-      : hovered
-        ? 49
-        : 34
-    : dragging
-      ? 44
-      : hovered
-        ? 44
-        : undefined;
+  const tabWidth = dragging || hovered ? 44 : undefined;
 
   return (
     <div className="relative flex h-full w-full items-center justify-end pr-0">
@@ -302,19 +294,11 @@ export function EdgeWindow() {
           }`}
           style={{
             backgroundColor: isPanelHovered ? "var(--dock-panel-bg-hover)" : "var(--dock-panel-bg)",
-            border: `1px solid ${
-              isLit
-                ? "var(--dock-border-lit)"
-                : isPanelHovered
-                  ? "var(--dock-panel-border-hover)"
-                  : "var(--dock-panel-border)"
-            }`,
+            border: `1px solid ${isLit ? litBorder : panelBorder}`,
             color: isPanelHovered
               ? "var(--text-primary)"
-              : isLit
-                ? "var(--text-secondary)"
-                : "var(--text-muted)",
-            boxShadow: isPanelHovered ? "var(--dock-panel-shadow-hover)" : "var(--dock-panel-shadow)",
+              : "var(--text-muted)",
+            boxShadow: isLit ? `0 0 6px rgba(var(--dock-light-rgb), 0.24), ${panelShadow}` : panelShadow,
             transform: showPanelButton
               ? (isPanelHovered ? "translateX(0) scale(1.08)" : "translateX(0) scale(1)")
               : "translateX(8px) scale(0.84)",
@@ -340,10 +324,7 @@ export function EdgeWindow() {
             <span
               aria-hidden="true"
               className="pointer-events-none absolute -top-0.5 -right-0.5 h-[5px] w-[5px] rounded-full"
-              style={{
-                backgroundColor: "var(--dock-orb)",
-                boxShadow: "0 0 5px var(--dock-orb-glow)",
-              }}
+              style={{ backgroundColor: "var(--dock-badge)" }}
             />
           )}
         </button>
@@ -370,38 +351,12 @@ export function EdgeWindow() {
         } ${captureOpen ? "qb-dock-yielded" : ""} ${pulseActive ? "qb-dock-pulse" : ""}`}
         style={{
           width: tabWidth,
-          backgroundColor: isLit ? "var(--dock-bg-lit)" : "var(--dock-bg)",
-          border: `1px solid ${isLit ? "var(--dock-border-lit)" : "var(--border-float)"}`,
+          backgroundColor: "var(--dock-bg)",
+          border: `1px solid ${isLit ? litBorder : "var(--border-float)"}`,
           borderRight: "none",
           boxShadow: isLit ? "var(--shadow-dock-lit)" : "var(--shadow-dock)",
         }}
       >
-        {/* 开灯待阅态：紧贴耳片左缘内侧的极细光纤轨 + 1-3 颗克制微光粒 */}
-        <span
-          className="qb-dock-fiber pointer-events-none absolute left-[5px] flex h-[28px] w-[5px] flex-col items-center justify-center"
-          style={{ opacity: isLit ? 1 : 0 }}
-          aria-hidden="true"
-        >
-          <span
-            className="absolute inset-y-0.5 w-[1px] rounded-full"
-            style={{ backgroundColor: "var(--dock-rail)" }}
-          />
-          <span className="relative z-10 flex flex-col items-center gap-[4px]">
-            {Array.from({ length: orbCount }, (_, idx) => (
-              <span
-                key={idx}
-                className={`qb-dock-orb block h-[3px] w-[3px] rounded-full ${
-                  idx === 1 ? "qb-dock-orb-delay-1" : idx === 2 ? "qb-dock-orb-delay-2" : ""
-                }`}
-                style={{
-                  backgroundColor: "var(--dock-orb)",
-                  boxShadow: "0 0 3px var(--dock-orb-glow)",
-                }}
-              />
-            ))}
-          </span>
-        </span>
-
         <MiboMark className="qb-dock-mark pointer-events-none shrink-0" sheen />
       </button>
     </div>

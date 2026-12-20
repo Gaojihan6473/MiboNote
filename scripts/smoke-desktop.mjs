@@ -490,7 +490,7 @@ async function run() {
     }
 
     if (DOCK_COMPOSITOR_STATE) {
-      const expectedWidth = { idle: 26, lit: 34, hovered: 49 }[DOCK_COMPOSITOR_STATE];
+      const expectedWidth = { idle: 26, lit: 26, hovered: 44 }[DOCK_COMPOSITOR_STATE];
       await waitFor(() => edge.evalJson(`(() => {
         const dock = document.querySelector('.qb-dock-tab[data-docked="true"]');
         return dock && Math.abs(dock.getBoundingClientRect().width - ${expectedWidth}) < 1;
@@ -561,10 +561,22 @@ async function run() {
         const dot = btn?.querySelector('span');
         if (!dot) return false;
         const rect = dot.getBoundingClientRect();
-        return Math.abs(rect.width - 5) < 1.5 && Math.abs(rect.height - 5) < 1.5;
+        const [r, g, b] = getComputedStyle(dot).backgroundColor.match(/[0-9]+/g).map(Number);
+        const tab = document.querySelector('.qb-dock-tab');
+        return getComputedStyle(btn).borderLeftColor === getComputedStyle(tab).borderLeftColor
+          && r > 2 * g && r > 2 * b && Math.abs(rect.width - 5) < 1.5 && Math.abs(rect.height - 5) < 1.5;
       })()`),
-      { timeoutMs: 3_000, label: "edge D1 panel button displays 5px amber dot when lit" },
+      { timeoutMs: 3_000, label: "edge D1 panel button matches lit outline and displays 5px red dot" },
     );
+    await edge.evalJson(`document.querySelector('.qb-dock-panel-btn').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))`);
+    await sleep(300);
+    await waitFor(() => edge.evalJson(`(() => {
+      const tab = document.querySelector('.qb-dock-tab');
+      const btn = document.querySelector('.qb-dock-panel-btn');
+      return tab.dataset.panelHovered === 'true' && getComputedStyle(btn).borderLeftColor === getComputedStyle(tab).borderLeftColor;
+    })()`), { timeoutMs: 3000, label: "lit outline persists over panel button" });
+    await edge.screenshot("dock-panel-hover.png");
+    await edge.evalJson(`document.querySelector('.qb-dock-panel-btn').dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))`);
     await emitEdge("beacon:edge-hover", false);
     await emitEdge("beacon:edge-state", originalEdgeState);
     await waitFor(
@@ -577,6 +589,7 @@ async function run() {
     console.log("[smoke] Edge D1 panel micro-button verified (24px, tooltip-free, lit dot, hover hide).");
 
     // The left edge carries the mark. Only the trailing clip changes on hover.
+    let idleDock;
     for (const lit of [false, true]) {
       await emitEdge("beacon:edge-state", {
         visualState: lit ? "revealed" : "idle", readyCount: lit ? 2 : 0,
@@ -597,12 +610,18 @@ async function run() {
             const inner = mark.getBoundingClientRect();
             width = outer.width;
             error = Math.max(error, Math.abs(inner.width - 30), Math.abs(inner.height - 30),
-              Math.abs(inner.left - outer.left - parseFloat(getComputedStyle(tab).borderLeftWidth) - ${lit ? 12 : 6}),
+              Math.abs(inner.left - outer.left - parseFloat(getComputedStyle(tab).borderLeftWidth) - 6),
               Math.abs(inner.top - outer.top - 7));
           } while (performance.now() - start < 350);
-          return { width, error };
+          const style = getComputedStyle(tab);
+          return { width, error, extra: Boolean(tab.querySelector('.qb-dock-fiber, .qb-dock-orb')),
+            paper: style.backgroundColor, outline: style.borderLeftColor };
         })()`);
-        const expected = lit ? (expanded ? 49 : 34) : (expanded ? 44 : 26);
+        const expected = expanded ? 44 : 26;
+        if (geometry.extra || (lit && (geometry.paper !== idleDock.paper || geometry.outline === idleDock.outline))) {
+          throw new Error("Unexpected dock reminder " + JSON.stringify({ lit, expanded, geometry }));
+        }
+        if (!lit) idleDock = geometry;
         if (geometry.error > 0.1 || Math.abs(geometry.width - expected) > 0.1) {
           throw new Error("Dock mark shifted " + JSON.stringify({ lit, expanded, geometry }));
         }
@@ -796,13 +815,16 @@ async function run() {
           escapeButton: Boolean(document.querySelector('button[aria-label="直接问 AI"]')),
           voiceButtonHidden: !document.querySelector('button[aria-label="语音输入"]'),
         })`);
-        return captureState.open && captureState.panelButton && captureState.escapeButton;
+        return captureState.open && captureState.panelButton && !captureState.escapeButton;
       },
       { timeoutMs: 5_000, label: "capture bubble open with top-right panel icon" },
     ).catch((error) => {
       throw new Error(`${error.message}. Last capture state: ${JSON.stringify(captureState ?? null)}`, { cause: error });
     });
     await sleep(260);
+    const allowsNewline = await capture.evalJson(`document.querySelector(".qb-bubble-open textarea")
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true }))`);
+    if (!allowsNewline) throw new Error("Shift+Enter should allow native textarea editing");
     await capture.screenshot("smoke_capture.png");
     console.log("[smoke] Capture bubble opened cleanly with top-right main panel icon.");
 
@@ -1069,7 +1091,7 @@ async function run() {
     if (renderedText.includes("界面加载出现异常")) {
       throw new Error(`Review window hit ErrorBoundary: ${renderedText}`);
     }
-    if (!renderedText.includes("14 天未动自然沉降至抽屉")) {
+    if (!renderedText.includes("14 天未编辑自动归入未分组")) {
       throw new Error("The draft header should show the drawer settlement hint");
     }
     console.log("[smoke] Main panel created & rendered cleanly (zero white screen).");
@@ -1087,6 +1109,80 @@ async function run() {
       { timeoutMs: 3_000, label: "review window restore sync" },
     );
     console.log("[smoke] Main window minimize/maximize controls synced cleanly.");
+
+    // 验证主面板首次 4 步原位指引（无顶栏常驻图标、隐藏背景重复横幅、按钮固定坐标、零重叠、Esc 优先关闭并持久化）
+    await waitFor(
+      () => review.evalJson(`(() => {
+        const noHelpTrigger = !document.querySelector('button[aria-label="使用指引"]');
+        const noGroupHint = !document.querySelector('[data-hint="group"]');
+        const tour = document.querySelector('[data-workbench-tour="true"][data-tour-step="draft"]');
+        const spot = document.querySelector('[data-workbench-tour-spotlight="true"]');
+        const card = document.querySelector('[data-workbench-tour-card="true"]');
+        if (!noHelpTrigger || !noGroupHint || !tour || !spot || !card) return false;
+        const sr = spot.getBoundingClientRect();
+        const cr = card.getBoundingClientRect();
+        const noOverlap = sr.left >= cr.right - 1 || sr.bottom <= cr.top + 1;
+        return sr.width > 120 && sr.height > 60 && noOverlap;
+      })()`),
+      { timeoutMs: 4_000, label: "workbench first-run tour opens on draft step without header help icon or competing hint" },
+    );
+
+    const wbFirstNextRect = await review.evalJson(`(() => {
+      const r = document.querySelector('[data-workbench-tour-next="true"]')?.getBoundingClientRect();
+      return r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null;
+    })()`);
+    if (!wbFirstNextRect) throw new Error("Workbench tour next button rect missing");
+
+    // Reuse the first button center so a moving or covered button cannot pass via DOM click().
+    const clickTourPoint = async ({ x, y, w, h }) => {
+      const point = { x: x + w / 2, y: y + h / 2, button: "left", clickCount: 1 };
+      await review.send("Input.dispatchMouseEvent", { ...point, type: "mousePressed" });
+      await review.send("Input.dispatchMouseEvent", { ...point, type: "mouseReleased" });
+    };
+    await review.screenshot("smoke_workbench_tour_draft.png");
+    for (const expectedStep of ["settle", "drawer", "search"]) {
+      await clickTourPoint(wbFirstNextRect);
+      await waitFor(
+        () => review.evalJson(`(() => {
+          const tour = document.querySelector('[data-workbench-tour="true"]');
+          const spot = document.querySelector('[data-workbench-tour-spotlight="true"]');
+          const card = document.querySelector('[data-workbench-tour-card="true"]');
+          if (!tour || tour.getAttribute('data-tour-step') !== ${JSON.stringify(expectedStep)} || !spot || !card) return false;
+          const sr = spot.getBoundingClientRect();
+          const cr = card.getBoundingClientRect();
+          const noOverlap = sr.left >= cr.right - 1 || sr.right <= cr.left + 1 || sr.bottom <= cr.top + 1 || sr.top >= cr.bottom - 1;
+          return sr.width > 80 && sr.height > 20 && noOverlap;
+        })()`),
+        { timeoutMs: 3_000, label: `workbench tour advances cleanly to ${expectedStep}` },
+      );
+      await review.screenshot(`smoke_workbench_tour_${expectedStep}.png`);
+      const curRect = await review.evalJson(`(() => {
+        const r = document.querySelector('[data-workbench-tour-next="true"]')?.getBoundingClientRect();
+        return r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null;
+      })()`);
+      if (
+        !curRect ||
+        Math.abs(curRect.x - wbFirstNextRect.x) > 1.5 ||
+        Math.abs(curRect.y - wbFirstNextRect.y) > 1.5 ||
+        Math.abs(curRect.w - wbFirstNextRect.w) > 1.5
+      ) {
+        throw new Error(
+          `Workbench tour next button shifted on ${expectedStep}: expected ${JSON.stringify(wbFirstNextRect)}, got ${JSON.stringify(curRect)}`,
+        );
+      }
+    }
+
+    await review.evalJson(`window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', bubbles: true, cancelable: true,
+    }))`);
+    await waitFor(
+      () => review.evalJson(`!document.querySelector('[data-workbench-tour="true"]') &&
+        localStorage.getItem('mibo.hint.workbenchTour') === '1' &&
+        document.body.innerText.includes('可在设置左上角「?」随时重看使用指引') &&
+        Boolean(document.querySelector('[data-drawer-workbench="true"]'))`),
+      { timeoutMs: 3_000, label: "Escape closes workbench tour, shows replay toast, and persists seen flag without closing review window" },
+    );
+    console.log("[smoke] Workbench first-run tour (4 steps, fixed button rect, Esc priority & persistence) verified.");
 
     const clickButtonByText = async (label, exact = false) => {
       const clicked = await review.evalJson(`(() => {
@@ -1931,27 +2027,31 @@ async function run() {
     );
     await review.screenshot("smoke_drawer_groups.png");
 
-    // 校验搜索框无右侧快捷键徽章，且上方「草稿」微散纸叠、暖金分界线、下方「未分组」素纸叠与自定义分组左右严丝合缝对齐
+    // 校验搜索框无右侧快捷键徽章，且上方「草稿」微散纸叠、上下内缩纸面分界线、下方「未分组」素纸叠与自定义分组左右严丝合缝对齐
     const drawerLayoutCheck = await review.evalJson(`(() => {
       const hasSearchKbd = Boolean(document.querySelector('.qb-search-box kbd'));
       const draft = document.querySelector('[data-drawer-draft="true"]');
       const divider = document.querySelector('[data-drawer-gold-divider="true"]');
+      const trashDivider = document.querySelector('[data-drawer-trash-divider="true"]');
       const unfiled = document.querySelector('[data-drawer-unfiled="true"]');
       const group = document.querySelector('[data-drawer-group-name="AI 提示词"]');
-      if (!draft || !divider || !unfiled || !group) return { ok: false, reason: 'missing stack nodes' };
+      if (!draft || !divider || !trashDivider || !unfiled || !group) return { ok: false, reason: 'missing stack nodes' };
       const dRect = draft.getBoundingClientRect();
       const divRect = divider.getBoundingClientRect();
+      const trashDivRect = trashDivider.getBoundingClientRect();
       const uRect = unfiled.getBoundingClientRect();
       const gRect = group.getBoundingClientRect();
       const maxLeftDiff = Math.max(
         Math.abs(dRect.left - uRect.left),
         Math.abs(dRect.left - gRect.left),
         Math.abs(dRect.left - divRect.left),
+        Math.abs(dRect.left - trashDivRect.left),
       );
       const maxRightDiff = Math.max(
         Math.abs(dRect.right - uRect.right),
         Math.abs(dRect.right - gRect.right),
         Math.abs(dRect.right - divRect.right),
+        Math.abs(dRect.right - trashDivRect.right),
       );
       const isLooseDraft = draft.classList.contains('is-draft-loose');
       const isUnfiledStack = unfiled.classList.contains('qb-drawer-stack');
@@ -2400,14 +2500,14 @@ async function run() {
     );
     console.log("[smoke] Trash flow (drag-to-trash, undo button, Ctrl+Z, unified view, detail modal & restore) verified cleanly.");
 
-    // 验证设置浮层与首次设置导览：打开不销毁底层阅读现场、首次自动弹出 5 步导览、按钮坐标固定、Esc 优先关导览再关设置
+    // 验证设置浮层与首次设置导览：打开不销毁底层阅读现场、首次自动弹出 5 步导览（快捷键→AI→提醒→外部读取→导出）、按钮坐标固定、Esc 优先关导览再关设置
     await review.evalJson(`document.querySelector('button[aria-label="设置"]').click()`);
     await waitFor(
       () => review.evalJson(`Boolean(document.querySelector('[role="dialog"][aria-label="设置"]')) &&
-        Boolean(document.querySelector('[data-settings-tour="true"][data-tour-step="general"]')) &&
+        Boolean(document.querySelector('[data-settings-tour="true"][data-tour-step="shortcuts"]')) &&
         Boolean(document.querySelector('[data-tour-spotlight="true"]')) &&
         Boolean(document.querySelector('.qb-search-box input'))`),
-      { timeoutMs: 3_000, label: "settings modal opens with first-run tour on general step" },
+      { timeoutMs: 3_000, label: "settings modal opens with first-run tour on shortcuts step" },
     );
 
     const firstNextBtnRect = await review.evalJson(`(() => {
@@ -2419,8 +2519,9 @@ async function run() {
       throw new Error("Settings tour next button rect missing");
     }
 
-    for (const expectedStep of ["ai", "export", "external", "shortcuts"]) {
-      await review.evalJson(`document.querySelector('[data-tour-next="true"]')?.click()`);
+    await review.screenshot("smoke_settings_tour_shortcuts.png");
+    for (const expectedStep of ["ai", "general", "external", "export"]) {
+      await clickTourPoint(firstNextBtnRect);
       await waitFor(
         () => review.evalJson(`(() => {
           const tour = document.querySelector('[data-settings-tour="true"]');
@@ -2446,13 +2547,35 @@ async function run() {
           `Settings tour next button shifted on ${expectedStep}: expected (${firstNextBtnRect.x}, ${firstNextBtnRect.y}), got (${curNextBtnRect?.x}, ${curNextBtnRect?.y})`,
         );
       }
+      if (expectedStep === "general") {
+        await review.screenshot("smoke_settings_tour_general.png");
+        const originalMode = await review.evalJson(`document.querySelector('[data-reveal-mode][aria-checked="true"]').dataset.revealMode`);
+        const modeTop = await review.evalJson(`document.querySelector('[data-reveal-mode]').getBoundingClientRect().top`);
+        for (const mode of ["immediate", "afterCapture", originalMode]) {
+          const rect = await review.evalJson(`(() => {
+            const r = document.querySelector('[data-reveal-mode="${mode}"]').getBoundingClientRect();
+            return { x: r.left, y: r.top, w: r.width, h: r.height };
+          })()`);
+          if (Math.abs(rect.y - modeTop) > 1) {
+            throw new Error(`Reminder controls moved from y=${modeTop} to ${rect.y} before selecting ${mode}`);
+          }
+          await clickTourPoint({ ...rect, y: modeTop });
+          await waitFor(
+            () => review.evalJson(`Boolean(document.querySelector('[data-reveal-mode="${mode}"][aria-checked="true"]'))`),
+            { timeoutMs: 2000, label: `settings tour reminder mode ${mode}` },
+          );
+        }
+      }
       if (expectedStep === "external") {
-        await review.screenshot("smoke_settings_tour_cli.png");
+        await review.screenshot("smoke_settings_tour_external.png");
+      }
+      if (expectedStep === "export") {
+        await review.screenshot("smoke_settings_tour_export.png");
       }
     }
 
-    // 末页点击「知道了」结束导览并持久化记住
-    await review.evalJson(`document.querySelector('[data-tour-next="true"]')?.click()`);
+    // 末页原位点击「完成」结束导览并持久化记住
+    await clickTourPoint(firstNextBtnRect);
     await waitFor(
       () => review.evalJson(`!document.querySelector('[data-settings-tour="true"]') &&
         localStorage.getItem('mibo.hint.settingsTour') === '1' &&
@@ -2460,11 +2583,20 @@ async function run() {
       { timeoutMs: 3_000, label: "completing settings tour persists seen flag without closing settings" },
     );
 
-    // 点击右上角极简图标按钮重开导览，并验证 Esc 先关闭导览、再次 Esc 才关闭设置浮层
-    await review.evalJson(`document.querySelector('button[aria-label="设置导览"]')?.click()`);
+    // 点击左上角 ? 按钮展开双导览轻菜单，验证重开设置导览、Esc 分层关闭，以及重播主面板导览闭环
+    await review.evalJson(`document.querySelector('[data-settings-tour-trigger="true"]')?.click()`);
     await waitFor(
-      () => review.evalJson(`Boolean(document.querySelector('[data-settings-tour="true"][data-tour-step="general"]'))`),
-      { timeoutMs: 3_000, label: "manual tour trigger reopens settings tour from step 1" },
+      () => review.evalJson(`Boolean(document.querySelector('[data-settings-tour-menu="true"]')) &&
+        Boolean(document.querySelector('[data-tour-menu-workbench="true"]')) &&
+        Boolean(document.querySelector('[data-tour-menu-settings="true"]'))`),
+      { timeoutMs: 3_000, label: "help trigger opens unified two-item tour menu" },
+    );
+    await review.screenshot("smoke_settings_tour_menu.png");
+    await review.evalJson(`document.querySelector('[data-tour-menu-settings="true"]')?.click()`);
+    await waitFor(
+      () => review.evalJson(`!document.querySelector('[data-settings-tour-menu="true"]') &&
+        Boolean(document.querySelector('[data-settings-tour="true"][data-tour-step="shortcuts"]'))`),
+      { timeoutMs: 3_000, label: "settings tour menu item reopens settings tour from step 1" },
     );
     await review.evalJson(`window.dispatchEvent(new KeyboardEvent('keydown', {
       key: 'Escape', bubbles: true, cancelable: true,
@@ -2475,13 +2607,25 @@ async function run() {
       { timeoutMs: 3_000, label: "Escape closes settings tour before closing settings modal" },
     );
     await verifyModalSearchIsolation("settings");
+    await review.evalJson(`document.querySelector('[data-settings-tour-trigger="true"]')?.click()`);
+    await waitFor(
+      () => review.evalJson(`Boolean(document.querySelector('[data-tour-menu-workbench="true"]'))`),
+      { timeoutMs: 3_000, label: "reopen tour menu for workbench replay" },
+    );
+    await review.evalJson(`document.querySelector('[data-tour-menu-workbench="true"]')?.click()`);
+    await waitFor(
+      () => review.evalJson(`!document.querySelector('[role="dialog"][aria-label="设置"]') &&
+        Boolean(document.querySelector('[data-workbench-tour="true"][data-tour-step="draft"]')) &&
+        Boolean(document.querySelector('[data-workbench-tour-spotlight="true"]'))`),
+      { timeoutMs: 3_000, label: "workbench tour menu item closes settings and replays workbench tour from step 1" },
+    );
     await review.evalJson(`window.dispatchEvent(new KeyboardEvent('keydown', {
       key: 'Escape', bubbles: true, cancelable: true,
     }))`);
     await waitFor(
-      () => review.evalJson(`!document.querySelector('[role="dialog"][aria-label="设置"]') &&
+      () => review.evalJson(`!document.querySelector('[data-workbench-tour="true"]') &&
         Boolean(document.querySelector('.qb-search-box input'))`),
-      { timeoutMs: 3_000, label: "Escape closes settings modal without closing main window" },
+      { timeoutMs: 3_000, label: "Escape closes replayed workbench tour cleanly" },
     );
 
     await review.evalJson(`document.querySelector('button[aria-label="设置"]').click()`);
@@ -2490,11 +2634,11 @@ async function run() {
         !document.querySelector('[data-settings-tour="true"]')`),
       { timeoutMs: 3_000, label: "reopen settings modal without auto-showing completed tour" },
     );
-    console.log("[smoke] Settings first-run tour (5 steps, fixed button rect, CLI spotlight, Esc priority & manual replay) verified.");
+    console.log("[smoke] Settings first-run tour (5 steps, fixed button rect, external & export single-row spotlight, unified ? menu replay & Esc priority) verified.");
 
     for (const [navLabel, subtitle] of [
       ["常规与记录", "设置界面外观、快捷呼出、提醒时间以及隐私保护"],
-      ["AI 与语音", "配置用于后台整理的 AI 模型、直接问 AI 网页以及语音输入"],
+      ["AI 与语音", "配置用于后台整理的 AI 模型和语音输入"],
       ["笔记导出", "设置「导出」本地 Markdown 笔记的保存位置与文件格式"],
       ["外部读取", "允许本机 AI 助手或脚本只读查看你选中的记录"],
       ["快捷键", "常用按键速查，不切窗口就能快速记下和回看想法"],
@@ -2506,6 +2650,9 @@ async function run() {
         { timeoutMs: 3_000, label: `Settings section ${navLabel}` },
       );
       if (navLabel === "AI 与语音") {
+        if (await review.evalJson(`document.querySelector('[role="dialog"][aria-label="设置"]').innerText.includes("直接问 AI")`)) {
+          throw new Error("AI settings still show the retired website picker");
+        }
         await clickButtonByText("自定义接口地址");
         await waitFor(
           () => review.evalJson(`Boolean(document.querySelector('input[aria-label="接口地址 (Base URL)"]'))`),

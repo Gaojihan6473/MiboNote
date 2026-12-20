@@ -35,7 +35,7 @@
   --kbd-shadow: 0 1px 0 rgba(28, 25, 23, 0.12);
   --modal-backdrop: rgba(28, 25, 23, 0.26);
   --modal-shadow: 0 28px 64px -14px rgba(28, 25, 23, 0.24), 0 0 0 1px rgba(28, 25, 23, 0.09);
-  --tour-scrim: rgba(28, 25, 23, 0.44);
+  --tour-scrim: rgba(24, 21, 18, 0.48);
   --tour-card-shadow: 0 24px 52px -12px rgba(28, 25, 23, 0.30), 0 0 0 1px rgba(28, 25, 23, 0.09);
   --tour-illus-bg: #f3eee5;
   --tour-illus-surface: #fdfcfa;
@@ -81,9 +81,10 @@
   --shadow-bubble: 0 10px 22px -8px rgba(28, 25, 23, 0.20), 0 2px 6px -2px rgba(28, 25, 23, 0.08);
   --shadow-bubble-drag: 0 14px 28px -8px rgba(28, 25, 23, 0.28), 0 4px 10px -2px rgba(28, 25, 23, 0.12);
   --shadow-dock: -2px 3px 9px -2px rgba(28, 25, 23, 0.15);
-  --shadow-dock-lit: -2px 0 8px -1px rgba(217, 119, 6, 0.18), var(--shadow-dock);
+  --dock-light-rgb: 217, 119, 6;
+  --shadow-dock-lit: -2px 0 9px -1px rgba(var(--dock-light-rgb), 0.26), var(--shadow-dock);
 
-  /* 右侧停靠小块（Mibo 嵌合 · 光纤贴缘） */
+  /* 右侧停靠小块（Mibo 嵌合 · 轮廓提醒） */
   --dock-idle-width: 26px;
   --dock-height: 44px;
   --dock-radius: 14px;
@@ -91,13 +92,10 @@
   --dock-mark-height: 30px;
   --dock-mark-inset: 6px;
   --dock-bg: #f7f5f0;
-  --dock-bg-lit: #f4efe6;
-  --dock-border-lit: rgba(217, 119, 6, 0.34);
   --dock-logo-ink: #1a1b1d;
   --dock-amber: #ff980a;
-  --dock-orb: #d97706;
-  --dock-orb-glow: rgba(217, 119, 6, 0.24);
-  --dock-rail: rgba(217, 119, 6, 0.20);
+  --dock-badge: #dc3737;
+  --dock-drag-glow: rgba(217, 119, 6, 0.24);
   --dock-panel-bg: #f6f2eb;
   --dock-panel-bg-hover: #fdfcfa;
   --dock-panel-border: rgba(28, 25, 23, 0.11);
@@ -115,8 +113,10 @@
   --drawer-whisper-spine: rgba(28, 25, 23, 0.14);
   --drawer-whisper-spine-hover: rgba(217, 119, 6, 0.44);
   --drawer-thumb-ring: rgba(28, 25, 23, 0.08);
-  --drawer-trash-selected-bg: rgba(28, 25, 23, 0.045);
-  --drawer-trash-spine: rgba(28, 25, 23, 0.42);
+  --drawer-trash-hover-bg: rgba(232, 224, 211, 0.46);
+  --drawer-trash-selected-bg: #ebe4d8;
+  --drawer-trash-selected-line: rgba(120, 108, 94, 0.20);
+  --drawer-trash-icon-fill: rgba(28, 25, 23, 0.11);
   --drawer-trash-armed-bg: rgba(28, 25, 23, 0.048);
   --drawer-trash-armed-bd: rgba(28, 25, 23, 0.22);
   --drawer-trash-card-bg: rgba(253, 252, 250, 0.72);
@@ -142,7 +142,7 @@
   --drawer-neutral-ac: #57534e;
   --drawer-neutral-glow: rgba(28, 25, 23, 0.10);
 
-  /* 前场草稿专属微散暖白纸叠与暖金分界线 */
+  /* 前场草稿专属微散暖白纸叠与右侧栏统一中性分界线 */
   --drawer-draft-base: #fffdf9;
   --drawer-draft-b1: #f8f3ea;
   --drawer-draft-b2: #f1e9dc;
@@ -153,7 +153,7 @@
   --drawer-draft-bd-hi: rgba(217, 119, 6, 0.48);
   --drawer-draft-ac: #b55e04;
   --drawer-draft-glow: rgba(217, 119, 6, 0.16);
-  --drawer-gold-divider: linear-gradient(90deg, rgba(217, 119, 6, 0.56) 0%, rgba(217, 119, 6, 0.24) 68%, rgba(217, 119, 6, 0.06) 100%);
+  --drawer-gold-divider: var(--border-hairline);
 
   --drawer-amber-base: #f9f0df;
   --drawer-amber-b1: #f3e5cb;
@@ -262,7 +262,7 @@
   --kbd-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
   --modal-backdrop: rgba(0, 0, 0, 0.60);
   --modal-shadow: 0 32px 72px -12px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.10);
-  --tour-scrim: rgba(8, 9, 12, 0.64);
+  --tour-scrim: rgba(6, 7, 10, 0.64);
   --tour-card-shadow: 0 28px 60px -10px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.12);
   --tour-illus-bg: #1c1d22;
   --tour-illus-surface: #282a31;
@@ -308,17 +308,15 @@
   --shadow-bubble: 0 10px 22px -8px rgba(0, 0, 0, 0.56), 0 2px 8px -2px rgba(0, 0, 0, 0.34);
   --shadow-bubble-drag: 0 14px 28px -8px rgba(0, 0, 0, 0.72), 0 4px 12px -2px rgba(0, 0, 0, 0.44);
   --shadow-dock: -3px 4px 12px -2px rgba(0, 0, 0, 0.54);
-  --shadow-dock-lit: -2px 0 9px -1px rgba(245, 158, 11, 0.22), var(--shadow-dock);
+  --dock-light-rgb: 245, 158, 11;
+  --shadow-dock-lit: -2px 0 10px -1px rgba(var(--dock-light-rgb), 0.28), var(--shadow-dock);
 
-  /* 右侧停靠小块（Mibo 嵌合 · 光纤贴缘） */
+  /* 右侧停靠小块（Mibo 嵌合 · 轮廓提醒） */
   --dock-bg: #202124;
-  --dock-bg-lit: #262522;
-  --dock-border-lit: rgba(245, 158, 11, 0.36);
   --dock-logo-ink: #faf8f3;
   --dock-amber: #ff980a;
-  --dock-orb: #ee9e1b;
-  --dock-orb-glow: rgba(245, 158, 11, 0.26);
-  --dock-rail: rgba(245, 158, 11, 0.22);
+  --dock-badge: #ff6262;
+  --dock-drag-glow: rgba(245, 158, 11, 0.26);
   --dock-panel-bg: #26282e;
   --dock-panel-bg-hover: #2f3138;
   --dock-panel-border: rgba(255, 255, 255, 0.12);
@@ -336,8 +334,10 @@
   --drawer-whisper-spine: rgba(255, 255, 255, 0.14);
   --drawer-whisper-spine-hover: rgba(245, 158, 11, 0.46);
   --drawer-thumb-ring: rgba(255, 255, 255, 0.09);
-  --drawer-trash-selected-bg: rgba(255, 255, 255, 0.055);
-  --drawer-trash-spine: rgba(255, 255, 255, 0.44);
+  --drawer-trash-hover-bg: rgba(255, 250, 240, 0.045);
+  --drawer-trash-selected-bg: #22211e;
+  --drawer-trash-selected-line: rgba(245, 238, 224, 0.15);
+  --drawer-trash-icon-fill: rgba(244, 244, 245, 0.14);
   --drawer-trash-armed-bg: rgba(255, 255, 255, 0.055);
   --drawer-trash-armed-bd: rgba(255, 255, 255, 0.22);
   --drawer-trash-card-bg: rgba(34, 35, 39, 0.72);
@@ -373,7 +373,7 @@
   --drawer-draft-bd-hi: rgba(245, 158, 11, 0.52);
   --drawer-draft-ac: #fbbf24;
   --drawer-draft-glow: rgba(245, 158, 11, 0.20);
-  --drawer-gold-divider: linear-gradient(90deg, rgba(245, 158, 11, 0.66) 0%, rgba(245, 158, 11, 0.26) 68%, rgba(245, 158, 11, 0.06) 100%);
+  --drawer-gold-divider: var(--border-hairline);
 
   --drawer-amber-base: #262118;
   --drawer-amber-b1: #211c14;

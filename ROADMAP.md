@@ -1,6 +1,6 @@
 # Mibo Note 版本路线与进度
 
-> **2026-12-20 更新** · 最新公开预发布版 [v0.3.1](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.3.1) · 本机开发 **v0.3.2（交互精修与统一新手指引）** · 持续观察 **只读检索增强与日常使用** · 下一目标 **v0.4.0（待观察后立项）**
+> **2026-12-20 更新** · 最新公开预发布版 [v0.3.2](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.3.2) · 持续观察 **只读检索增强与日常使用** · 下一目标 **v0.4.0（待观察后立项）**
 
 当前优先验收桌面交互与本机只读 CLI，观察草稿沉降后能否可靠找回及外部读取是否省力。版本计划、任务进度和发布状态统一在这里维护。需求见 [PRD](mibo_prd.md)，实现约束见 [TRD](mibo_trd.md)，取舍原则见 [产品哲学](mibo_philosophy.md)。
 
@@ -17,13 +17,18 @@
 
 ## 当前迭代
 
-### v0.3.2 · 交互精修与统一新手指引（本机开发，待预发布）
+### v0.3.2 · 交互精修与统一新手指引（已预发布）
 
 - [x] 2026-12-20 新手指引完成方案 A 精修升级与方案 1B 统一重看入口：主面板 4 步（草稿→未分组→抽屉分组→搜索）与设置 5 步（快捷键→AI 模型→提醒时间→外部 AI 读取→保存位置，单行框选目标防裁切）共用 `TourCard.tsx`；移除拼接白色小三角、新增 `TourBlurBackdrop` 轻柔焦暗幕、切换无字纯几何 SVG 插画与胶囊分段进度条、全部重写为正面直白短文案（同步统一草稿标题旁提示为「14 天后自动归入未分组」）；主面板顶栏保持无常驻问号图标，首次提前跳过主面板导览时轻 Toast 提示重看路径，设置左栏 `?` 升级为「主面板指引 / 设置页指引」双项轻菜单（点主面板指引自动关闭设置并原地重播）；补齐 `Enter` 键推进/完成、面板导览期抑制重复叠放横幅并修复设置弹窗首帧 `initialSection` 覆盖竞态。
 - [x] 2026-12-20 新增主面板首次 4 步原位新手指引（`src/windows/review/WorkbenchTourOverlay.tsx`）：首次进入有记录的双翼工作台自动弹出一次，依次高亮草稿、14 天未看自动移入「未分组」、抽屉归类与顶部搜索框，左主翼固定横卡（按钮坐标与尺寸恒定不跳动），完成或按 `Esc` 优先关闭并记住不再展示，顶栏不增加常驻图标。
 - [x] 2026-12-20 右缘信标与面板圆钮视觉精修：移除耳片内的亮灯轨道、计数光点和额外留白，改为耳片与面板圆钮同步暖色外框与悬停红点提醒，悬停时保留亮边和红点。
 - [x] 2026-12-19 移除「直接问 AI」网页设置、记录框与详情入口及相关统计（模块收敛为 `src-tauri/src/export/desktop.rs`）。旧记录仍可查看，`Shift+Enter` 换行。
-- [ ] 完成 `v0.3.2` 全量门禁、安装包构建校验、包内程序真机冒烟与公开预发布复核。
+- [x] 2026-12-20 前端类型检查与 Rust 格式、Clippy 和测试通过（`pnpm tsc --noEmit`、`cargo fmt --all --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test` 60 通过，1 项讯飞实连忽略）。
+- [x] 2026-12-20 从提交 `3514586` 构建本机桌面 Release 与 Windows 安装包并[公开预发布 v0.3.2](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.3.2)。包内桌面端版本 `0.3.2`（产品名 `Mibo Note`），与本机 Release 仅差 3 字节 Tauri 安装类型标记（`UNK` → `NSS`），包内 `mibo.exe` 与本机产物逐字节一致；提取版包内 `mibo-note.exe` 真机冒烟 `pnpm test:smoke` 零错误通过；发布页返回 HTTP 200，匿名下载安装包与 `SHA256SUMS.txt` 校验一致，首页 [README](README.md) 下载入口已同步。SHA-256 见下：
+  - `Mibo.Note_0.3.2_x64-setup.exe` · `47BF4E459BE815991EA1FE785C56401560C59C96473BA5FF8E2B83EAACC5ADF7`
+  - `mibo-note.exe`（本地 Release） · `F7D132CD43D424E1D057468064464596B9A59A5503525439C695220DA0D8D898`
+  - `mibo-note.exe`（安装包内 NSS） · `A25BD7A4604A082AE4A33E17A74620CE96667D401F0B48795103B26C3E0DA76F`
+  - `mibo.exe` · `F3CE0FC0FB5C8F05C4B3F2662AFB4BA477F420AEB0955DC5EB61213CF618F9DF`
 
 ### v0.3.0 · 只读 CLI
 
@@ -107,6 +112,7 @@
 
 | 版本 | 主要交付 |
 | :--- | :--- |
+| [v0.3.1](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.3.1) | 只读 CLI 能力声明、分组并集检索、相关性排序与可选命中片段，优先展示原始材料并更新助手指引 |
 | [v0.3.0](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.3.0) | 本机只读命令行 `mibo.exe`、设置浮层「外部读取」范围/字段授权与一键配置用户 `PATH`、设置页首次 5 步稳态导览及安全回归矩阵 |
 | [v0.2.9](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.9) | 跨分组纸页多选与底部实体纸夹托盘、事务化批量整理与撤销、统一按序批量复制（排除 AI 线索）及全流程体验修复 |
 | [v0.2.8](https://github.com/Gaojihan6473/MiboNote/releases/tag/v0.2.8) | 全面切换 Mibo Note 包名/标识与老数据自动迁移、捕获窗呼出提速、托盘修复、耳片动效与字标文案精修 |
